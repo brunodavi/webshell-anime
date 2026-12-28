@@ -1,6 +1,6 @@
-// Plugin de pesquisa: objeto simples, métodos sob demanda.
-// Recebe ctx { fetch, cache, log } do app; não acessa DOM nem
-// localStorage direto, então dá para testar no Node com ctx falso.
+// Search plugin: a plain object with on-demand methods. It gets
+// ctx { fetch, cache, log } from the app and never touches the DOM
+// or localStorage, so it can be tested in Node with a fake ctx.
 const plugin = {
   id: "anilist",
   name: "AniList",

@@ -1,5 +1,5 @@
-// Lista de plugins ativos. Plugin novo = arquivo em plugins/ +
-// uma linha aqui. A página em file:// não lista a pasta sozinha.
+// Active plugins. A file:// page cannot list the folder itself,
+// so a new plugin is a file in plugins/ plus one line here.
 window.PLUGIN_FILES = [
   "plugins/anilist.js",
 ];

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,9 +11,17 @@
   header { position: sticky; top: 0; background: rgba(10,10,10,.92);
     padding: 12px 16px; z-index: 5; }
   header h1 { margin: 0 0 10px; font-size: 22px; letter-spacing: .5px; }
-  #search { width: 100%; padding: 12px 14px; border-radius: 8px;
+  .search-wrap { position: relative; }
+  #search { width: 100%; padding: 12px 44px 12px 14px; border-radius: 8px;
     border: 1px solid #333; background: #1a1a1a; color: #fff;
-    font-size: 16px; }
+    font-size: 16px; outline: none; }
+  #search:focus { border-color: #666; }
+  #search::-webkit-search-cancel-button { display: none; }
+  #clearSearch { position: absolute; right: 8px; top: 50%;
+    transform: translateY(-50%); width: 28px; height: 28px;
+    border: none; border-radius: 50%; background: #2c2c2c;
+    color: #ccc; font-size: 15px; line-height: 1; cursor: pointer;
+    display: none; align-items: center; justify-content: center; }
   section { padding: 8px 0 4px 16px; }
   section h2 { font-size: 17px; margin: 10px 0 8px; }
   .row { display: flex; gap: 10px; overflow-x: auto; padding: 0 16px 12px 0;
@@ -45,7 +53,9 @@
 
 
   .card { flex: 0 0 124px; width: 124px; }
-  .grid { grid-template-columns: repeat(auto-fill, 124px); }
+  .grid { grid-template-columns: repeat(3, 1fr); }
+  .grid .card { width: auto; min-width: 0; }
+  .grid .poster { width: 100%; height: auto; aspect-ratio: 31 / 44; }
   .poster { position: relative; width: 124px; height: 176px;
     border-radius: 10px; overflow: hidden; background: #1c1c1c; }
   .poster img { width: 100%; height: 100%; border-radius: 0; }
@@ -81,7 +91,11 @@
 <body>
 <header>
   <h1>Anime</h1>
-  <input id="search" type="search" placeholder="Buscar anime…">
+  <div class="search-wrap">
+    <input id="search" type="search" placeholder="Search anime…"
+      autocomplete="off">
+    <button id="clearSearch" type="button" aria-label="Clear search">×</button>
+  </div>
 </header>
 
 <main id="home"></main>
@@ -93,8 +107,8 @@
     <div class="meta" id="dMeta"></div>
     <div id="dGenres"></div>
     <p class="desc" id="dDesc"></p>
-    <button class="btn" id="dFollow" type="button">Seguir</button>
-    <button class="btn ghost" id="dBack" type="button">Voltar</button>
+    <button class="btn" id="dFollow" type="button">Follow</button>
+    <button class="btn ghost" id="dBack" type="button">Back</button>
   </div>
 </div>
 

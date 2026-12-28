@@ -1,5 +1,3 @@
-// App: carrega plugins da lista, oferece ctx {fetch, cache, log},
-// cache em localStorage com validade e stale-while-revalidate.
 const plugins = [];
 window.registerPlugin = (plugin) => plugins.push(plugin);
 
@@ -19,7 +17,7 @@ const cache = {
     try {
       localStorage.setItem("cache:" + key,
         JSON.stringify({ savedAt: Date.now(), ttl, data }));
-    } catch { /* cheio: segue sem cache */ }
+    } catch { /* storage full: continue without cache */ }
   },
 };
 
@@ -29,9 +27,8 @@ const ctx = {
   log: (...args) => console.log("[plugin]", ...args),
 };
 
-// Chama método do plugin com cache: válido -> direto; vencido ->
-// devolve o velho e atualiza em seguida (onUpdate); sem cache ->
-// espera a rede. Sem cache e sem rede, o erro sobe.
+// Fresh cache returns directly; stale cache returns immediately
+// and refreshes via onUpdate; no cache waits for the network.
 async function callPlugin(plugin, method, arg, onUpdate) {
   const key = plugin.id + ":" + method +
     (arg !== undefined ? ":" + String(arg).toLowerCase() : "");
@@ -56,14 +53,13 @@ async function loadPlugins() {
       const s = document.createElement("script");
       s.src = file;
       s.onload = resolve;
-      s.onerror = () => reject(new Error("não carregou " + file));
+      s.onerror = () => reject(new Error("failed to load " + file));
       document.head.appendChild(s);
     });
   }
   return plugins;
 }
 
-// ---------- interface ----------
 const $ = (id) => document.getElementById(id);
 const followed = () => JSON.parse(localStorage.getItem("app.followed") || "[]");
 const saveFollowed = (list) =>
@@ -91,10 +87,10 @@ function section(title, items, variant) {
   sec.innerHTML = "<h2></h2>";
   sec.querySelector("h2").textContent = title;
   if (!items.length) {
-    sec.innerHTML += '<div class="msg">Nada por aqui ainda.</div>';
+    sec.innerHTML += '<div class="msg">Nothing here yet.</div>';
   } else {
     const row = document.createElement("div");
-    row.className = variant === "busca" ? "grid" : "row";
+    row.className = variant === "search" ? "grid" : "row";
     for (const item of items) row.appendChild(card(item));
     sec.appendChild(row);
   }
@@ -107,10 +103,10 @@ async function loadHome() {
     const render = (trending, popular, recent) => {
       home.innerHTML = "";
       const mine = followed();
-      if (mine.length) home.appendChild(section("Seguindo", mine));
-      home.appendChild(section("Em alta", trending, "alta"));
-      home.appendChild(section("Populares", popular, "popular"));
-      home.appendChild(section("Recentes", recent, "recente"));
+      if (mine.length) home.appendChild(section("Following", mine));
+      home.appendChild(section("Trending", trending));
+      home.appendChild(section("Popular", popular));
+      home.appendChild(section("Recent", recent));
     };
     let lists = await Promise.all([
       callPlugin(activePlugin, "trending", undefined, () => loadHome()),
@@ -119,14 +115,22 @@ async function loadHome() {
     ]);
     render(...lists);
   } catch (e) {
-    home.innerHTML = '<div class="msg">Erro ao carregar: ' + e.message +
-      "<br>Sem cache ainda — precisa de rede na primeira vez.</div>";
+    home.innerHTML = '<div class="msg">Failed to load: ' + e.message +
+      "<br>No cache yet — network is required the first time.</div>";
   }
 }
 
 let searchTimer;
 function bindSearch() {
+  const clear = $("clearSearch");
+  clear.onclick = () => {
+    $("search").value = "";
+    clear.style.display = "none";
+    loadHome();
+    $("search").focus();
+  };
   $("search").addEventListener("input", (ev) => {
+    clear.style.display = ev.target.value ? "flex" : "none";
     clearTimeout(searchTimer);
     const q = ev.target.value.trim();
     searchTimer = setTimeout(async () => {
@@ -136,9 +140,9 @@ function bindSearch() {
         const results = await callPlugin(activePlugin, "search", q,
           () => bindSearchRefresh(q));
         home.innerHTML = "";
-        home.appendChild(section('Resultados para "' + q + '"', results, "busca"));
+        home.appendChild(section('Results for "' + q + '"', results, "search"));
       } catch (e) {
-        home.innerHTML = '<div class="msg">Erro na busca: ' + e.message + "</div>";
+        home.innerHTML = '<div class="msg">Search failed: ' + e.message + "</div>";
       }
     }, 450);
   });
@@ -147,14 +151,14 @@ async function bindSearchRefresh(q) {
   if ($("search").value.trim() !== q) return;
   const results = await callPlugin(activePlugin, "search", q);
   $("home").innerHTML = "";
-  $("home").appendChild(section('Resultados para "' + q + '"', results, "busca"));
+  $("home").appendChild(section('Results for "' + q + '"', results, "search"));
 }
 
 async function openDetail(id) {
   try {
     current = await callPlugin(activePlugin, "details", id,
       (fresh) => { if (current && current.id === id) showDetail(fresh); });
-  } catch (e) { alert("Erro: " + e.message); return; }
+  } catch (e) { alert("Error: " + e.message); return; }
   showDetail(current);
 }
 
@@ -165,13 +169,13 @@ function showDetail(item) {
   $("dMeta").textContent = [
     item.score ? "★ " + (item.score / 10).toFixed(1) : null,
     item.year, item.format,
-    item.episodes ? item.episodes + " episódios" : null,
+    item.episodes ? item.episodes + " episodes" : null,
     item.status,
-    item.nextEpisode ? "próximo: ep. " + item.nextEpisode.episode : null,
+    item.nextEpisode ? "next: ep. " + item.nextEpisode.episode : null,
   ].filter(Boolean).join("  ·  ");
   $("dGenres").innerHTML = (item.genres || [])
     .map((g) => '<span class="chip">' + g + "</span>").join("");
-  $("dDesc").textContent = item.description || "Sem sinopse.";
+  $("dDesc").textContent = item.description || "No synopsis.";
   updateFollowBtn();
   $("home").style.display = "none";
   $("detail").style.display = "block";
@@ -180,14 +184,14 @@ function showDetail(item) {
 
 function updateFollowBtn() {
   const isFollowing = followed().some((i) => i.id === current.id);
-  $("dFollow").textContent = isFollowing ? "✓ Seguindo" : "+ Seguir";
+  $("dFollow").textContent = isFollowing ? "✓ Following" : "+ Follow";
 }
 
 async function start() {
   const loaded = await loadPlugins();
   activePlugin = loaded[0];
   if (!activePlugin) {
-    $("home").innerHTML = '<div class="msg">Nenhum plugin carregado.</div>';
+    $("home").innerHTML = '<div class="msg">No plugin loaded.</div>';
     return;
   }
   $("dFollow").onclick = () => {
@@ -209,11 +213,11 @@ async function start() {
 
 window.addEventListener("error", (ev) => {
   const home = document.getElementById("home");
-  if (home) home.innerHTML = '<div class="msg">Erro: ' +
-    (ev.message || "desconhecido") + "<br>" +
+  if (home) home.innerHTML = '<div class="msg">Error: ' +
+    (ev.message || "unknown") + "<br>" +
     (ev.filename || "") + ":" + (ev.lineno || "") + "</div>";
 });
 start().catch((e) => {
   document.getElementById("home").innerHTML =
-    '<div class="msg">Erro ao iniciar: ' + e.message + "</div>";
+    '<div class="msg">Failed to start: ' + e.message + "</div>";
 });
