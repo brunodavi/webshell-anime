@@ -16,7 +16,9 @@ style.css                   dark theme (black/white/gray)
 app.js                      home, search, details, follow, cache
 plugins.js                  active plugin list
 plugins/anilist.js          AniList search plugin
-plugins/anizip.js           ani.zip episode metadata plugin
+plugins/anizip.js
+plugins/test-server.js      source plugin backed by the test stream server
+plugins/mock-local.js       offline fake source, same contract           ani.zip episode metadata plugin
 webshell.js                 JS <-> Android bridge (intents)
 lua-scripts/                REX Player scripts (progress)
 ```
@@ -72,3 +74,30 @@ list lives outside the cache, under its own key.
 writes `progress.json` to the shared folder with position and
 duration per playlist item, keyed by title.
 `webshell-events.lua` is a diagnostic event collector.
+
+## Source plugins
+
+A source plugin provides playable episodes for a catalog item:
+
+```js
+const sourcePlugin = {
+  id: "my-source",
+  name: "My Source",
+  lang: "EN",
+
+  async search(ctx, query) { /* -> [{id, title, cover, year, score}] */ },
+  async episodes(ctx, match) { /* -> [{number, animeId, stream}] */ },
+  async streams(ctx, episode) {
+    /* -> [{name, url, type, headers?, subs?}], best first */
+  },
+};
+registerSourcePlugin(sourcePlugin);
+```
+
+On the detail screen the app searches the active source by title,
+keeps the match per anime (`app.matches`), and offers **Change
+source** and **Wrong title?** (search inside the selected source,
+grid or list) to correct it. Tapping an episode opens REX Player
+with the whole remaining list as an integrated playlist
+(`video_list` + titles, so the Lua progress script can key by
+title), plus `headers`/`subs` extras when the stream provides them.

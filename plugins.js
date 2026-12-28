@@ -3,4 +3,5 @@
 window.PLUGIN_FILES = [
   "plugins/anilist.js",
   "plugins/anizip.js",
+  "plugins/mock-local.js",
 ];

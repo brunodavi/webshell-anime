@@ -1,7 +1,9 @@
 const plugins = [];
 const metadataPlugins = [];
+const sourcePlugins = [];
 window.registerPlugin = (plugin) => plugins.push(plugin);
 window.registerMetadataPlugin = (plugin) => metadataPlugins.push(plugin);
+window.registerSourcePlugin = (plugin) => sourcePlugins.push(plugin);
 
 const TTL = {
   trending: 6 * 3600e3, popular: 6 * 3600e3, recent: 6 * 3600e3,
@@ -255,6 +257,224 @@ async function enrichEpisodes(item) {
   }
 }
 
+// Source plugins provide playable episodes. Contract:
+//   search(ctx, query)   -> [{id, title, cover, year, score}]
+//   episodes(ctx, match) -> [{number, animeId, stream, title?}]
+//   streams(ctx, episode)-> [{name, url, type, headers?, subs?}]
+// The match between the catalog item and the source entry is kept
+// per anime, so a wrong auto-match can be corrected once.
+let activeSource = null;
+let sourceMatch = null;
+let sourceEpisodes = [];
+
+const matches = () =>
+  JSON.parse(localStorage.getItem("app.matches") || "{}");
+function saveMatch(animeId, sourceId, match) {
+  const all = matches();
+  all[animeId] = { sourceId, match };
+  localStorage.setItem("app.matches", JSON.stringify(all));
+}
+function preferredSource() {
+  const id = localStorage.getItem("app.source");
+  return sourcePlugins.find((p) => p.id === id) || sourcePlugins[0] || null;
+}
+
+function openSheet(title) {
+  $("sheetTitle").textContent = title;
+  $("sheetBody").innerHTML = "";
+  $("sheet").hidden = false;
+  return $("sheetBody");
+}
+function closeSheet() { $("sheet").hidden = true; }
+
+async function loadSource(item) {
+  activeSource = preferredSource();
+  sourceMatch = null;
+  sourceEpisodes = [];
+  renderSourceCard(item, "Searching source…");
+  if (!activeSource) return renderSourceCard(item, "No source plugin.");
+  try {
+    const saved = matches()[item.id];
+    if (saved && saved.sourceId === activeSource.id) {
+      sourceMatch = saved.match;
+    } else {
+      const results = await callPlugin(activeSource, "search", item.title);
+      sourceMatch = results.find((r) =>
+        r.title.toLowerCase() === item.title.toLowerCase()) ||
+        results[0] || null;
+      if (sourceMatch) saveMatch(item.id, activeSource.id, sourceMatch);
+    }
+    if (!sourceMatch) {
+      return renderSourceCard(item, "Not found in this source.");
+    }
+    sourceEpisodes = await callPlugin(activeSource, "episodes",
+      sourceMatch);
+    if (current && current.id === item.id) {
+      renderSourceCard(item);
+      renderEpisodes(item);
+    }
+  } catch (e) {
+    renderSourceCard(item, "Source error: " + e.message);
+  }
+}
+
+function renderSourceCard(item, note) {
+  const box = $("dSource");
+  box.innerHTML = "";
+  if (!activeSource) return;
+  const cardEl = document.createElement("div");
+  cardEl.className = "source-card";
+  cardEl.innerHTML =
+    '<div class="source-name"></div><div class="found"></div>' +
+    '<div class="actions">' +
+    '<button class="btn ghost" data-act="source">Change source</button>' +
+    '<button class="btn ghost" data-act="wrong">Wrong title?</button>' +
+    "</div>";
+  cardEl.querySelector(".source-name").textContent =
+    activeSource.name + (activeSource.lang ? " · " + activeSource.lang : "");
+  cardEl.querySelector(".found").textContent = note ||
+    ("Found: " + sourceMatch.title + " · " +
+     sourceEpisodes.length + " episodes");
+  cardEl.querySelector('[data-act="source"]').onclick = () =>
+    openSourcePicker(item);
+  cardEl.querySelector('[data-act="wrong"]').onclick = () =>
+    openWrongTitle(item);
+  box.appendChild(cardEl);
+}
+
+function openSourcePicker(item) {
+  const body = openSheet("Select source");
+  for (const source of sourcePlugins) {
+    const row = document.createElement("div");
+    row.className = "source-row" +
+      (activeSource && source.id === activeSource.id ? " selected" : "");
+    row.innerHTML = '<div class="grow"><div class="name"></div>' +
+      '<div class="sub"></div></div><div class="check"></div>';
+    row.querySelector(".name").textContent = source.name;
+    row.querySelector(".sub").textContent = source.lang || "";
+    row.querySelector(".check").textContent =
+      activeSource && source.id === activeSource.id ? "✓" : "";
+    row.onclick = () => {
+      localStorage.setItem("app.source", source.id);
+      closeSheet();
+      loadSource(item);
+    };
+    body.appendChild(row);
+  }
+}
+
+function openWrongTitle(item) {
+  const body = openSheet("Wrong title?");
+  const bar = document.createElement("div");
+  bar.className = "sheet-search";
+  bar.innerHTML = '<input type="search" autocomplete="off">' +
+    '<button type="button" data-act="toggle">List</button>';
+  const input = bar.querySelector("input");
+  input.value = item.title;
+  const results = document.createElement("div");
+  body.append(bar, results);
+  let grid = true;
+  let timer;
+  const pick = async (match) => {
+    saveMatch(item.id, activeSource.id, match);
+    closeSheet();
+    loadSource(item);
+  };
+  const render = (list) => {
+    results.innerHTML = "";
+    if (!list.length) {
+      results.innerHTML = '<div class="msg">Nothing found.</div>';
+      return;
+    }
+    if (grid) {
+      const wrap = document.createElement("div");
+      wrap.className = "grid sheet-grid";
+      for (const match of list) {
+        const el = card(match);
+        el.onclick = () => pick(match);
+        wrap.appendChild(el);
+      }
+      results.appendChild(wrap);
+    } else {
+      for (const match of list) {
+        const row = document.createElement("div");
+        row.className = "match-row";
+        row.innerHTML = '<img alt=""><div class="grow">' +
+          '<div class="name"></div><div class="sub"></div></div>';
+        row.querySelector("img").src = match.cover || "";
+        row.querySelector(".name").textContent = match.title;
+        row.querySelector(".sub").textContent =
+          [match.year, match.episodes ? match.episodes + " episodes" : null]
+            .filter(Boolean).join(" · ");
+        row.onclick = () => pick(match);
+        results.appendChild(row);
+      }
+    }
+  };
+  const run = async () => {
+    const q = input.value.trim();
+    if (!q) return render([]);
+    try {
+      render(await callPlugin(activeSource, "search", q));
+    } catch (e) {
+      results.innerHTML = "";
+      const msg = document.createElement("div");
+      msg.className = "msg";
+      msg.textContent = "Search failed: " + e.message;
+      results.appendChild(msg);
+    }
+  };
+  bar.querySelector('[data-act="toggle"]').onclick = (ev) => {
+    grid = !grid;
+    ev.target.textContent = grid ? "List" : "Grid";
+    run();
+  };
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(run, 450);
+  });
+  run();
+}
+
+async function playEpisode(item, episode) {
+  const list = sourceEpisodes.filter((ep) => ep.number >= episode.number);
+  if (!list.length) return;
+  let streams = [];
+  try {
+    streams = await activeSource.streams(ctx, episode);
+  } catch { /* fall back to the episode's own stream */ }
+  const first = streams[0] || { url: episode.stream };
+  const urls = list.map((ep) =>
+    ep.number === episode.number ? first.url : ep.stream);
+  const titles = list.map((ep) => item.title + " EP" + ep.number);
+  const extras = {
+    video_list: { $type: "uriArray", value: urls },
+    "video_list.name": titles,
+    video_list_is_explicit: true,
+    title: titles[0],
+  };
+  if (first.headers) {
+    extras.headers = Object.entries(first.headers).flat();
+  }
+  if (first.subs) {
+    extras.subs = { $type: "uriArray", value: first.subs };
+    extras["subs.enable"] = { $type: "uriArray", value: first.subs };
+  }
+  try {
+    await WebShell.startActivityForResult({
+      action: "android.intent.action.VIEW",
+      data: urls[0],
+      type: first.type || "video/*",
+      package: "xyz.mpv.rex",
+      clipData: urls,
+      flags: ["GRANT_READ_URI_PERMISSION"],
+      extras,
+    });
+  } catch (e) {
+    alert("Could not open REX Player: " + e.message);
+  }
+}
+
 function showDetail(item) {
   current = item;
   $("dBanner").src = item.banner || item.cover || "";
@@ -277,6 +497,7 @@ function showDetail(item) {
   $("dDesc").textContent = item.description || "No synopsis.";
   renderEpisodes(item);
   updateFollowBtn();
+  loadSource(item);
   $("home").style.display = "none";
   $("detail").style.display = "block";
   window.scrollTo(0, 0);
@@ -300,6 +521,15 @@ function renderEpisodes(item) {
       '<div class="info"><div class="name"></div>' +
       '<div class="sub"></div></div>';
     if (ep.thumbnail) row.querySelector("img").src = ep.thumbnail;
+    const playable = sourceEpisodes.find((s) => s.number === ep.number);
+    if (playable && playable.stream) {
+      row.classList.add("playable");
+      const play = document.createElement("div");
+      play.className = "play";
+      play.textContent = "▶";
+      row.appendChild(play);
+      row.onclick = () => playEpisode(item, playable);
+    }
     row.querySelector(".name").textContent =
       "EP" + ep.number + (ep.title ? " - " + ep.title : "");
     row.querySelector(".sub").textContent = [
@@ -334,6 +564,8 @@ async function start() {
     updateFollowBtn();
   };
   $("dBack").onclick = () => history.back();
+  $("sheetClose").onclick = closeSheet;
+  document.querySelector(".sheet-backdrop").onclick = closeSheet;
   bindSearch();
   history.replaceState(view, "");
   renderView();
