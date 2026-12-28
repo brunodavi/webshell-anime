@@ -47,7 +47,29 @@ const plugin = {
 
   trending(ctx) { return this._list(ctx, ["TRENDING_DESC"]); },
   popular(ctx) { return this._list(ctx, ["POPULARITY_DESC"]); },
-  recent(ctx) { return this._list(ctx, ["START_DATE_DESC"]); },
+  // Currently airing only: RELEASING excludes future releases, and
+  // requiring a score and a next episode keeps just shows that are
+  // actively getting new episodes.
+  async recent(ctx) {
+    const data = await this._query(ctx, `
+      query {
+        Page(page: 1, perPage: 50) {
+          media(type: ANIME, sort: [UPDATED_AT_DESC],
+                status: RELEASING, averageScore_greater: 0,
+                isAdult: false) {
+            id title { romaji english native }
+            coverImage { large } bannerImage
+            averageScore seasonYear episodes status genres description
+            nextAiringEpisode { episode airingAt }
+          }
+        }
+      }`, {});
+    return data.Page.media
+      .filter((m) => m.averageScore && m.seasonYear &&
+        m.nextAiringEpisode)
+      .slice(0, 24)
+      .map((m) => this._normalize(m));
+  },
   search(ctx, query) { return this._list(ctx, ["SEARCH_MATCH"], query); },
 
   // AniList has no per-episode synopsis: streamingEpisodes gives

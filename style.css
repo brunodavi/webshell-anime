@@ -317,3 +317,13 @@ section h2 { margin: 10px 0 8px; font-size: 17px; }
   }
   .episode .info { min-height: 63px; }
 }
+
+#pullRefresh {
+  height: 0;
+  overflow: hidden;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 44px;
+  transition: height .2s;
+}

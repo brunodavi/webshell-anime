@@ -153,9 +153,9 @@ async function loadHome() {
       home.innerHTML = "";
       const mine = followed();
       if (mine.length) home.appendChild(section("Following", mine));
-      home.appendChild(section("Trending", trending));
-      home.appendChild(section("Popular", popular));
       home.appendChild(section("Recent", recent));
+      home.appendChild(section("Popular", popular));
+      home.appendChild(section("Trending", trending));
     };
     const lists = await Promise.all([
       callPlugin(activePlugin, "trending", undefined,
@@ -172,6 +172,41 @@ async function loadHome() {
     showMessage("Failed to load: " + e.message +
       " — no cache yet, network is required the first time.");
   }
+}
+
+// Pull down at the top of home/search: drop only the home list
+// caches (followed, progress and matches stay) and refetch.
+function bindPullRefresh() {
+  const indicator = $("pullRefresh");
+  let startY = null;
+  let pulling = false;
+  document.addEventListener("touchstart", (ev) => {
+    startY = window.scrollY <= 0 && view.name !== "detail"
+      ? ev.touches[0].clientY : null;
+    pulling = false;
+  }, { passive: true });
+  document.addEventListener("touchmove", (ev) => {
+    if (startY === null) return;
+    const dy = ev.touches[0].clientY - startY;
+    if (dy > 0) {
+      pulling = dy > 70;
+      indicator.style.height = Math.min(dy * 0.5, 44) + "px";
+      indicator.textContent = pulling
+        ? "↻ Release to refresh" : "↓ Pull to refresh";
+    }
+  }, { passive: true });
+  document.addEventListener("touchend", async () => {
+    indicator.style.height = "0";
+    if (!pulling) return;
+    pulling = false;
+    startY = null;
+    for (const method of ["recent", "popular", "trending"]) {
+      localStorage.removeItem(
+        "cache:" + activePlugin.id + ":" + method);
+    }
+    if (view.name === "search") runSearch(view.query);
+    else loadHome();
+  });
 }
 
 let searchTimer;
@@ -676,6 +711,7 @@ async function start() {
   $("sheetClose").onclick = closeSheet;
   document.querySelector(".sheet-backdrop").onclick = closeSheet;
   bindSearch();
+  bindPullRefresh();
   history.replaceState(view, "");
   renderView();
 }
