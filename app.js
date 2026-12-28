@@ -228,20 +228,14 @@ function renderEpisodes(item) {
       '<div class="sub"></div></div>';
     if (ep.thumbnail) row.querySelector("img").src = ep.thumbnail;
     row.querySelector(".name").textContent =
-      "Episode " + ep.number + (ep.title ? " — " + ep.title : "");
+      "EP" + ep.number + (ep.title ? " - " + ep.title : "");
     row.querySelector(".sub").textContent = [
       ep.airingAt
-        ? new Date(ep.airingAt * 1000).toLocaleDateString()
+        ? new Date(ep.airingAt * 1000).toLocaleDateString("pt-BR")
         : null,
       ep.runtime ? ep.runtime + " min" : null,
       ep.site,
     ].filter(Boolean).join("  ·  ");
-    if (ep.overview) {
-      const overview = document.createElement("div");
-      overview.className = "overview";
-      overview.textContent = ep.overview;
-      row.querySelector(".info").appendChild(overview);
-    }
     box.appendChild(row);
   }
 }

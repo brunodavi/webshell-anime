@@ -86,20 +86,20 @@
   .pill:last-child { background: #262626; color: #ddd; }
   #dEpisodes { margin-top: 22px; }
   #dEpisodes h3 { font-size: 17px; margin: 0 0 10px; }
-  .episode { display: flex; gap: 12px; align-items: center;
-    padding: 8px 0; border-bottom: 1px solid #1e1e1e; }
-  .episode img, .episode .thumb-fallback { width: 112px; height: 63px;
-    flex: 0 0 112px; border-radius: 6px; object-fit: cover;
+  .episode { display: flex; gap: 12px; align-items: flex-start;
+    padding: 10px 0; border-bottom: 1px solid #1e1e1e; }
+  .episode img, .episode .thumb-fallback { width: 144px; height: 81px;
+    flex: 0 0 144px; border-radius: 6px; object-fit: cover;
     background: #1c1c1c; }
   .episode .thumb-fallback { display: flex; align-items: center;
     justify-content: center; font-size: 18px; font-weight: bold;
     color: #888; }
-  .episode .info { min-width: 0; }
-  .episode .name { font-size: 15px; line-height: 1.3; }
-  .episode .sub { font-size: 13px; color: #999; margin-top: 3px; }
-  .episode .overview { font-size: 13px; color: #bbb; line-height: 1.4;
-    margin-top: 5px; display: -webkit-box; -webkit-line-clamp: 3;
+  .episode .info { min-width: 0; display: flex;
+    flex-direction: column; min-height: 81px; }
+  .episode .name { font-size: 15px; line-height: 1.3;
+    display: -webkit-box; -webkit-line-clamp: 2;
     -webkit-box-orient: vertical; overflow: hidden; }
+  .episode .sub { font-size: 13px; color: #999; margin-top: auto; }
 </style>
 <script src="webshell.js"></script>
 <script src="plugins.js"></script>
