@@ -327,3 +327,7 @@ section h2 { margin: 10px 0 8px; font-size: 17px; }
   line-height: 44px;
   transition: height .2s;
 }
+
+section h2.more { cursor: pointer; }
+section h2 .chev { color: var(--muted); font-weight: normal; }
+.list-loading { padding: 16px; text-align: center; color: var(--muted); }

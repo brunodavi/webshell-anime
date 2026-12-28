@@ -97,10 +97,20 @@ function showMessage(text) {
   home.appendChild(msg);
 }
 
-function section(title, items, variant) {
+function section(title, items, variant, kind) {
   const sec = document.createElement("section");
-  sec.innerHTML = "<h2></h2>";
-  sec.querySelector("h2").textContent = title;
+  const heading = document.createElement("h2");
+  heading.textContent = title;
+  if (kind) {
+    heading.className = "more";
+    const chev = document.createElement("span");
+    chev.className = "chev";
+    chev.textContent = "  ›";
+    heading.appendChild(chev);
+    heading.onclick = () =>
+      navigate({ name: "list", kind, title });
+  }
+  sec.appendChild(heading);
   if (!items.length) {
     sec.innerHTML += '<div class="msg">Nothing here yet.</div>';
   } else {
@@ -119,7 +129,7 @@ let view = { name: "home" };
 const scrolls = {};
 
 function viewKey(state) {
-  return state.name + ":" + (state.query || state.id || "");
+  return state.name + ":" + (state.query || state.id || state.kind || "");
 }
 
 function navigate(state, push = true) {
@@ -138,6 +148,7 @@ function renderView() {
   $("detail").style.display = "none";
   $("home").style.display = "block";
   if (view.name === "search") runSearch(view.query);
+  else if (view.name === "list") loadList();
   else loadHome();
 }
 
@@ -153,16 +164,16 @@ async function loadHome() {
       home.innerHTML = "";
       const mine = followed();
       if (mine.length) home.appendChild(section("Following", mine));
-      home.appendChild(section("Recent", recent));
-      home.appendChild(section("Popular", popular));
-      home.appendChild(section("Trending", trending));
+      home.appendChild(section("Recent", recent, null, "recent"));
+      home.appendChild(section("Popular", popular, null, "popular"));
+      home.appendChild(section("Trending", trending, null, "trending"));
     };
     const lists = await Promise.all([
-      callPlugin(activePlugin, "trending", undefined,
+      callPlugin(activePlugin, "trending", 1,
         () => { if (view.name === "home") loadHome(); }),
-      callPlugin(activePlugin, "popular", undefined,
+      callPlugin(activePlugin, "popular", 1,
         () => { if (view.name === "home") loadHome(); }),
-      callPlugin(activePlugin, "recent", undefined,
+      callPlugin(activePlugin, "recent", 1,
         () => { if (view.name === "home") loadHome(); }),
     ]);
     if (view.name !== "home") return;
@@ -200,14 +211,84 @@ function bindPullRefresh() {
     if (!pulling) return;
     pulling = false;
     startY = null;
-    for (const method of ["recent", "popular", "trending"]) {
-      localStorage.removeItem(
-        "cache:" + activePlugin.id + ":" + method);
+    for (const key of Object.keys(localStorage)) {
+      if (/^cache:[^:]+:(recent|popular|trending)(:|$)/.test(key)) {
+        localStorage.removeItem(key);
+      }
     }
     if (view.name === "search") runSearch(view.query);
+    else if (view.name === "list") loadList();
     else loadHome();
   });
 }
+
+// Full list behind a home section title: same grid as search,
+// pages appended as the user scrolls near the bottom.
+let listState = null;
+
+async function loadList() {
+  const home = $("home");
+  home.innerHTML = "";
+  const sec = document.createElement("section");
+  const heading = document.createElement("h2");
+  heading.textContent = view.title;
+  const grid = document.createElement("div");
+  grid.className = "grid";
+  const loading = document.createElement("div");
+  loading.className = "list-loading";
+  loading.textContent = "Loading…";
+  sec.append(heading, grid, loading);
+  home.appendChild(sec);
+  listState = { kind: view.kind, page: 0, loading: false,
+    done: false, seen: new Set(), grid, loading };
+  await loadNextPage();
+  window.scrollTo(0, scrolls[viewKey(view)] || 0);
+}
+
+async function loadNextPage() {
+  const state = listState;
+  if (!state || state.loading || state.done) return;
+  state.loading = true;
+  try {
+    const items = await callPlugin(activePlugin, state.kind,
+      state.page + 1);
+    if (view.name !== "list" || listState !== state) return;
+    state.page += 1;
+    let added = 0;
+    for (const item of items) {
+      if (state.seen.has(item.id)) continue;
+      state.seen.add(item.id);
+      state.grid.appendChild(card(item));
+      added += 1;
+    }
+    if (!items.length || !added) {
+      state.done = true;
+      state.loading.textContent = state.seen.size ? "" : "Nothing here.";
+    }
+  } catch (e) {
+    state.done = true;
+    state.loading.textContent = "Failed to load: " + e.message;
+  } finally {
+    state.loading = false;
+  }
+  // Warm the cache with the next page a couple of seconds later, so
+  // scrolling down shows it instantly without bursting the API.
+  if (!state.done && view.name === "list" && listState === state) {
+    setTimeout(() => {
+      if (view.name === "list" && listState === state && !state.done) {
+        callPlugin(activePlugin, state.kind, state.page + 1)
+          .catch(() => {});
+      }
+    }, 2500);
+  }
+}
+
+window.addEventListener("scroll", () => {
+  if (view.name !== "list") return;
+  const nearBottom = window.innerHeight + window.scrollY >
+    document.body.scrollHeight - 600;
+  if (nearBottom) loadNextPage();
+}, { passive: true });
 
 let searchTimer;
 

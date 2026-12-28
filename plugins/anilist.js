@@ -5,12 +5,17 @@ const plugin = {
   id: "anilist",
   name: "AniList",
 
-  async _query(ctx, query, variables) {
+  async _query(ctx, query, variables, retried) {
     const res = await ctx.fetch("https://graphql.anilist.co", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ query, variables }),
     });
+    if (res.status === 429 && !retried) {
+      const wait = Number(res.headers.get("Retry-After") || 5);
+      await new Promise((r) => setTimeout(r, wait * 1000));
+      return this._query(ctx, query, variables, true);
+    }
     const json = await res.json();
     if (json.errors) throw new Error(json.errors[0].message);
     return json.data;
@@ -31,43 +36,43 @@ const plugin = {
     };
   },
 
-  async _list(ctx, sort, search) {
+  async _list(ctx, sort, search, page = 1) {
     const data = await this._query(ctx, `
-      query ($sort: [MediaSort], $search: String) {
-        Page(page: 1, perPage: 24) {
+      query ($sort: [MediaSort], $search: String, $page: Int) {
+        Page(page: $page, perPage: 9) {
           media(type: ANIME, sort: $sort, search: $search, isAdult: false) {
             id title { romaji english native }
-            coverImage { large } bannerImage
-            averageScore seasonYear episodes status genres description
+            coverImage { large }
+            averageScore seasonYear
           }
         }
-      }`, { sort, search: search || undefined });
+      }`, { sort, search: search || undefined, page });
     return data.Page.media.map((m) => this._normalize(m));
   },
 
-  trending(ctx) { return this._list(ctx, ["TRENDING_DESC"]); },
-  popular(ctx) { return this._list(ctx, ["POPULARITY_DESC"]); },
+  trending(ctx, page) { return this._list(ctx, ["TRENDING_DESC"], null, page); },
+  popular(ctx, page) { return this._list(ctx, ["POPULARITY_DESC"], null, page); },
   // Currently airing only: RELEASING excludes future releases, and
   // requiring a score and a next episode keeps just shows that are
   // actively getting new episodes.
-  async recent(ctx) {
+  async recent(ctx, page = 1) {
     const data = await this._query(ctx, `
-      query {
-        Page(page: 1, perPage: 50) {
+      query ($page: Int) {
+        Page(page: $page, perPage: 18) {
           media(type: ANIME, sort: [UPDATED_AT_DESC],
                 status: RELEASING, averageScore_greater: 0,
                 isAdult: false) {
             id title { romaji english native }
-            coverImage { large } bannerImage
-            averageScore seasonYear episodes status genres description
+            coverImage { large }
+            averageScore seasonYear
             nextAiringEpisode { episode airingAt }
           }
         }
-      }`, {});
+      }`, { page });
     return data.Page.media
       .filter((m) => m.averageScore && m.seasonYear &&
         m.nextAiringEpisode)
-      .slice(0, 24)
+      .slice(0, 9)
       .map((m) => this._normalize(m));
   },
   search(ctx, query) { return this._list(ctx, ["SEARCH_MATCH"], query); },
