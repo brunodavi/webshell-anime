@@ -11,7 +11,8 @@ app to see the change.
 ## Structure
 
 ```
-index.html                  visual shell (dark, black/white/gray)
+index.html                  visual shell markup
+style.css                   dark theme (black/white/gray)
 app.js                      home, search, details, follow, cache
 plugins.js                  active plugin list
 plugins/anilist.js          AniList search plugin

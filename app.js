@@ -82,8 +82,17 @@ function card(item) {
     '<span class="pill">' + (item.year || "—") + "</span></div>";
   el.querySelector("img").src = item.cover || "";
   el.querySelector(".t").textContent = item.title;
-  el.onclick = () => openDetail(item.id);
+  el.onclick = () => navigate({ name: "detail", id: item.id });
   return el;
+}
+
+function showMessage(text) {
+  const home = $("home");
+  home.innerHTML = "";
+  const msg = document.createElement("div");
+  msg.className = "msg";
+  msg.textContent = text;
+  home.appendChild(msg);
 }
 
 function section(title, items, variant) {
@@ -101,6 +110,40 @@ function section(title, items, variant) {
   return sec;
 }
 
+// Single-page routing on the WebView history: home -> search -> detail.
+// The Android back button already walks this history, so back from a
+// detail opened in search returns to the search, then to home.
+let view = { name: "home" };
+const scrolls = {};
+
+function viewKey(state) {
+  return state.name + ":" + (state.query || state.id || "");
+}
+
+function navigate(state, push = true) {
+  scrolls[viewKey(view)] = window.scrollY;
+  view = state;
+  if (push) history.pushState(state, "");
+  else history.replaceState(state, "");
+  renderView();
+}
+
+function renderView() {
+  const input = $("search");
+  input.value = view.name === "search" ? view.query : "";
+  $("clearSearch").style.display = input.value ? "flex" : "none";
+  if (view.name === "detail") return openDetail(view.id);
+  $("detail").style.display = "none";
+  $("home").style.display = "block";
+  if (view.name === "search") runSearch(view.query);
+  else loadHome();
+}
+
+window.addEventListener("popstate", (ev) => {
+  view = ev.state || { name: "home" };
+  renderView();
+});
+
 async function loadHome() {
   const home = $("home");
   try {
@@ -112,56 +155,79 @@ async function loadHome() {
       home.appendChild(section("Popular", popular));
       home.appendChild(section("Recent", recent));
     };
-    let lists = await Promise.all([
-      callPlugin(activePlugin, "trending", undefined, () => loadHome()),
-      callPlugin(activePlugin, "popular", undefined, () => loadHome()),
-      callPlugin(activePlugin, "recent", undefined, () => loadHome()),
+    const lists = await Promise.all([
+      callPlugin(activePlugin, "trending", undefined,
+        () => { if (view.name === "home") loadHome(); }),
+      callPlugin(activePlugin, "popular", undefined,
+        () => { if (view.name === "home") loadHome(); }),
+      callPlugin(activePlugin, "recent", undefined,
+        () => { if (view.name === "home") loadHome(); }),
     ]);
+    if (view.name !== "home") return;
     render(...lists);
+    window.scrollTo(0, scrolls[viewKey(view)] || 0);
   } catch (e) {
-    home.innerHTML = '<div class="msg">Failed to load: ' + e.message +
-      "<br>No cache yet — network is required the first time.</div>";
+    showMessage("Failed to load: " + e.message +
+      " — no cache yet, network is required the first time.");
   }
 }
 
 let searchTimer;
+
+function renderSearch(q, results) {
+  const home = $("home");
+  home.innerHTML = "";
+  home.appendChild(section('Results for "' + q + '"', results, "search"));
+  window.scrollTo(0, scrolls[viewKey(view)] || 0);
+}
+
+async function runSearch(q) {
+  try {
+    const results = await callPlugin(activePlugin, "search", q, (fresh) => {
+      if (view.name === "search" && view.query === q) {
+        renderSearch(q, fresh);
+      }
+    });
+    if (view.name === "search" && view.query === q) {
+      renderSearch(q, results);
+    }
+  } catch (e) {
+    showMessage("Search failed: " + e.message);
+  }
+}
+
 function bindSearch() {
+  const input = $("search");
   const clear = $("clearSearch");
   clear.onclick = () => {
-    $("search").value = "";
-    clear.style.display = "none";
-    loadHome();
-    $("search").focus();
+    if (view.name === "search") history.back();
+    else { input.value = ""; clear.style.display = "none"; }
+    input.focus();
   };
-  $("search").addEventListener("input", (ev) => {
-    clear.style.display = ev.target.value ? "flex" : "none";
+  input.addEventListener("input", () => {
+    clear.style.display = input.value ? "flex" : "none";
     clearTimeout(searchTimer);
-    const q = ev.target.value.trim();
-    searchTimer = setTimeout(async () => {
-      if (!q) return loadHome();
-      const home = $("home");
-      try {
-        const results = await callPlugin(activePlugin, "search", q,
-          () => bindSearchRefresh(q));
-        home.innerHTML = "";
-        home.appendChild(section('Results for "' + q + '"', results, "search"));
-      } catch (e) {
-        home.innerHTML = '<div class="msg">Search failed: ' + e.message + "</div>";
+    const q = input.value.trim();
+    searchTimer = setTimeout(() => {
+      if (!q) {
+        if (view.name === "search") history.back();
+      } else if (view.name === "search") {
+        navigate({ name: "search", query: q }, false);
+      } else {
+        navigate({ name: "search", query: q });
       }
     }, 450);
   });
-}
-async function bindSearchRefresh(q) {
-  if ($("search").value.trim() !== q) return;
-  const results = await callPlugin(activePlugin, "search", q);
-  $("home").innerHTML = "";
-  $("home").appendChild(section('Results for "' + q + '"', results, "search"));
 }
 
 async function openDetail(id) {
   try {
     current = await callPlugin(activePlugin, "details", id,
-      (fresh) => { if (current && current.id === id) showDetail(fresh); });
+      (fresh) => {
+        if (view.name === "detail" && current && current.id === id) {
+          showDetail(fresh);
+        }
+      });
   } catch (e) { alert("Error: " + e.message); return; }
   showDetail(current);
   enrichEpisodes(current);
@@ -174,7 +240,8 @@ async function enrichEpisodes(item) {
     try {
       const rich = await callPlugin(meta, "episodes", item,
         () => { if (current && current.id === item.id) enrichEpisodes(item); });
-      if (!rich.length || !current || current.id !== item.id) continue;
+      if (!rich.length || view.name !== "detail" ||
+          !current || current.id !== item.id) continue;
       const byNumber = new Map(
         (item.episodesList || []).map((ep) => [ep.number, ep]));
       item.episodesList = rich.map((ep) => ({
@@ -199,8 +266,14 @@ function showDetail(item) {
     item.status,
     item.nextEpisode ? "next: ep. " + item.nextEpisode.episode : null,
   ].filter(Boolean).join("  ·  ");
-  $("dGenres").innerHTML = (item.genres || [])
-    .map((g) => '<span class="chip">' + g + "</span>").join("");
+  const genres = $("dGenres");
+  genres.innerHTML = "";
+  for (const genre of item.genres || []) {
+    const chip = document.createElement("span");
+    chip.className = "chip";
+    chip.textContent = genre;
+    genres.appendChild(chip);
+  }
   $("dDesc").textContent = item.description || "No synopsis.";
   renderEpisodes(item);
   updateFollowBtn();
@@ -249,7 +322,7 @@ async function start() {
   const loaded = await loadPlugins();
   activePlugin = loaded[0];
   if (!activePlugin) {
-    $("home").innerHTML = '<div class="msg">No plugin loaded.</div>';
+    showMessage("No plugin loaded.");
     return;
   }
   $("dFollow").onclick = () => {
@@ -260,22 +333,17 @@ async function start() {
     saveFollowed(list);
     updateFollowBtn();
   };
-  $("dBack").onclick = () => {
-    $("detail").style.display = "none";
-    $("home").style.display = "block";
-    loadHome();
-  };
+  $("dBack").onclick = () => history.back();
   bindSearch();
-  loadHome();
+  history.replaceState(view, "");
+  renderView();
 }
 
 window.addEventListener("error", (ev) => {
   const home = document.getElementById("home");
-  if (home) home.innerHTML = '<div class="msg">Error: ' +
-    (ev.message || "unknown") + "<br>" +
-    (ev.filename || "") + ":" + (ev.lineno || "") + "</div>";
+  if (home) showMessage("Error: " + (ev.message || "unknown") +
+    " (" + (ev.filename || "") + ":" + (ev.lineno || "") + ")");
 });
 start().catch((e) => {
-  document.getElementById("home").innerHTML =
-    '<div class="msg">Failed to start: ' + e.message + "</div>";
+  showMessage("Failed to start: " + e.message);
 });

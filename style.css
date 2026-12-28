@@ -1,0 +1,207 @@
+:root {
+  --bg: #0a0a0a;
+  --surface: #1a1a1a;
+  --surface-2: #262626;
+  --border: #333;
+  --text: #f2f2f2;
+  --muted: #999;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: sans-serif;
+  overflow-x: hidden;
+}
+
+header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: 12px 16px;
+  background: rgba(10, 10, 10, .92);
+}
+header h1 { margin: 0 0 10px; font-size: 22px; letter-spacing: .5px; }
+
+.search-wrap { position: relative; }
+#search {
+  width: 100%;
+  padding: 12px 44px 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: #fff;
+  font-size: 16px;
+  outline: none;
+}
+#search:focus { border-color: #666; }
+#search::-webkit-search-cancel-button { display: none; }
+#clearSearch {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 50%;
+  background: #2c2c2c;
+  color: #ccc;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+section { padding: 8px 0 4px 16px; }
+section h2 { margin: 10px 0 8px; font-size: 17px; }
+.msg { padding: 8px 16px 16px 0; color: var(--muted); font-size: 14px; }
+
+.row {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 0 16px 12px 0;
+  scrollbar-width: none;
+}
+.row::-webkit-scrollbar { display: none; }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px 10px;
+  padding: 0 16px 16px 0;
+}
+.grid .card { width: auto; min-width: 0; }
+.grid .poster { width: 100%; height: auto; aspect-ratio: 31 / 44; }
+
+.card { flex: 0 0 124px; width: 124px; cursor: pointer; }
+.poster {
+  position: relative;
+  width: 124px;
+  height: 176px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #1c1c1c;
+}
+.poster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 76px;
+  padding: 26px 8px 8px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, .72));
+}
+.overlay .t {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.badges { display: flex; gap: 6px; margin-top: 7px; }
+.pill {
+  flex: 1;
+  padding: 6px 0;
+  border-radius: 999px;
+  background: #e8e8e8;
+  color: #111;
+  font-size: 13px;
+  font-weight: bold;
+  text-align: center;
+}
+.pill:last-child { background: var(--surface-2); color: #ddd; }
+
+#detail { display: none; padding-bottom: 24px; }
+#detail .banner {
+  display: block;
+  width: 100%;
+  height: 200px;
+  object-fit: cover;
+  background: var(--surface);
+}
+#detail .body { padding: 14px 16px; }
+#detail h2 { margin: 0 0 6px; font-size: 22px; }
+#detail .meta { margin-bottom: 10px; color: #aaa; font-size: 14px; }
+#detail .desc { color: #ddd; font-size: 15px; line-height: 1.5; }
+.btn {
+  display: inline-block;
+  margin: 12px 8px 0 0;
+  padding: 11px 18px;
+  border: 1px solid #444;
+  border-radius: 8px;
+  background: #fff;
+  color: #000;
+  font-size: 15px;
+  font-weight: bold;
+  cursor: pointer;
+}
+.btn.ghost { background: #1f1f1f; color: #fff; }
+.chip {
+  display: inline-block;
+  margin: 0 6px 6px 0;
+  padding: 3px 10px;
+  border: 1px solid #444;
+  border-radius: 999px;
+  color: #ccc;
+  font-size: 12px;
+}
+
+#dEpisodes { margin-top: 22px; }
+#dEpisodes h3 { margin: 0 0 10px; font-size: 17px; }
+.episode {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 10px 0;
+  border-bottom: 1px solid #1e1e1e;
+}
+.episode img, .episode .thumb-fallback {
+  flex: 0 0 144px;
+  width: 144px;
+  height: 81px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: #1c1c1c;
+}
+.episode .thumb-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #888;
+  font-size: 18px;
+  font-weight: bold;
+}
+.episode .info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 81px;
+}
+.episode .name {
+  font-size: 15px;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.episode .sub { margin-top: auto; color: var(--muted); font-size: 13px; }
