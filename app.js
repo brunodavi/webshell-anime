@@ -312,6 +312,7 @@ async function loadSource(item) {
     if (current && current.id === item.id) {
       renderSourceCard(item);
       renderEpisodes(item);
+      updateWatchBtn(item);
     }
   } catch (e) {
     renderSourceCard(item, "Source error: " + e.message);
@@ -436,7 +437,93 @@ function openWrongTitle(item) {
   run();
 }
 
-async function playEpisode(item, episode) {
+// Progress comes from the REX Lua script (progress.json in the
+// shared folder, keyed by the playlist title "Title EPn") and is
+// merged into localStorage so it survives the file being replaced
+// by the next playback session.
+const progressAll = () =>
+  JSON.parse(localStorage.getItem("app.progress") || "{}");
+
+function episodeProgress(item, number) {
+  return progressAll()[item.title + " EP" + number] || null;
+}
+function isWatched(progress) {
+  return progress && progress.duration > 0 &&
+    progress.position / progress.duration >= 0.9;
+}
+function formatTime(seconds) {
+  const m = Math.floor(seconds / 60);
+  const sec = Math.floor(seconds % 60);
+  return m + ":" + String(sec).padStart(2, "0");
+}
+
+async function refreshProgress(item) {
+  try {
+    const list = await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("GET", "progress.json");
+      xhr.onload = () => {
+        try { resolve(JSON.parse(xhr.responseText)); }
+        catch (e) { reject(e); }
+      };
+      xhr.onerror = reject;
+      xhr.send();
+    });
+    const all = progressAll();
+    for (const entry of list) {
+      if (entry.title && entry.duration > 0) {
+        all[entry.title] = {
+          position: entry.position, duration: entry.duration,
+        };
+      }
+    }
+    localStorage.setItem("app.progress", JSON.stringify(all));
+  } catch { /* no progress file yet */ }
+  if (current && current.id === item.id) {
+    renderEpisodes(item);
+    updateWatchBtn(item);
+  }
+}
+
+// Continue target: furthest episode started but not finished,
+// otherwise the first unwatched playable one.
+function watchTarget(item) {
+  const playable = sourceEpisodes.filter((ep) => ep.stream);
+  if (!playable.length) return null;
+  const started = playable.filter((ep) => {
+    const progress = episodeProgress(item, ep.number);
+    return progress && progress.position > 30 && !isWatched(progress);
+  });
+  if (started.length) {
+    const episode = started[started.length - 1];
+    return { episode, progress: episodeProgress(item, episode.number) };
+  }
+  const next = playable.find((ep) =>
+    !isWatched(episodeProgress(item, ep.number)));
+  return { episode: next || playable[0], progress: null,
+    allWatched: !next };
+}
+
+function updateWatchBtn(item) {
+  const btn = $("dWatch");
+  const target = watchTarget(item);
+  btn.disabled = !target;
+  if (!target) {
+    btn.textContent = "▶ Watch";
+  } else if (target.progress) {
+    btn.textContent = "▶ Continue EP" + target.episode.number +
+      " · " + formatTime(target.progress.position);
+  } else if (target.allWatched) {
+    btn.textContent = "↻ Watch again EP" + target.episode.number;
+  } else {
+    btn.textContent = "▶ Watch EP" + target.episode.number;
+  }
+  btn.onclick = target
+    ? () => playEpisode(item, target.episode, target.progress)
+    : null;
+}
+
+async function playEpisode(item, episode, resume) {
   const list = sourceEpisodes.filter((ep) => ep.number >= episode.number);
   if (!list.length) return;
   let streams = [];
@@ -453,6 +540,9 @@ async function playEpisode(item, episode) {
     video_list_is_explicit: true,
     title: titles[0],
   };
+  if (resume && resume.position > 30 && !isWatched(resume)) {
+    extras.position = Math.floor(resume.position * 1000);
+  }
   if (first.headers) {
     extras.headers = Object.entries(first.headers).flat();
   }
@@ -470,6 +560,7 @@ async function playEpisode(item, episode) {
       flags: ["GRANT_READ_URI_PERMISSION"],
       extras,
     });
+    refreshProgress(item);
   } catch (e) {
     alert("Could not open REX Player: " + e.message);
   }
@@ -497,7 +588,9 @@ function showDetail(item) {
   $("dDesc").textContent = item.description || "No synopsis.";
   renderEpisodes(item);
   updateFollowBtn();
+  updateWatchBtn(item);
   loadSource(item);
+  refreshProgress(item);
   $("home").style.display = "none";
   $("detail").style.display = "block";
   window.scrollTo(0, 0);
@@ -528,16 +621,33 @@ function renderEpisodes(item) {
       play.className = "play";
       play.textContent = "▶";
       row.appendChild(play);
-      row.onclick = () => playEpisode(item, playable);
+      row.onclick = () => playEpisode(item, playable,
+        episodeProgress(item, ep.number));
     }
     row.querySelector(".name").textContent =
       "EP" + ep.number + (ep.title ? " - " + ep.title : "");
+    const progress = episodeProgress(item, ep.number);
+    if (progress && progress.duration > 0) {
+      const pct = Math.min(100,
+        progress.position / progress.duration * 100);
+      if (isWatched(progress)) row.classList.add("watched");
+      const bar = document.createElement("div");
+      bar.className = "progress";
+      bar.innerHTML = "<i></i>";
+      bar.querySelector("i").style.width = pct + "%";
+      row.querySelector(".info").appendChild(bar);
+    }
     row.querySelector(".sub").textContent = [
       ep.airingAt
         ? new Date(ep.airingAt * 1000).toLocaleDateString("pt-BR")
         : null,
       ep.runtime ? ep.runtime + " min" : null,
       ep.site,
+      progress && progress.position > 30 && !isWatched(progress)
+        ? formatTime(progress.position) + " / " +
+          formatTime(progress.duration)
+        : null,
+      isWatched(progress) ? "✓ Watched" : null,
     ].filter(Boolean).join("  ·  ");
     box.appendChild(row);
   }
@@ -563,7 +673,6 @@ async function start() {
     saveFollowed(list);
     updateFollowBtn();
   };
-  $("dBack").onclick = () => history.back();
   $("sheetClose").onclick = closeSheet;
   document.querySelector(".sheet-backdrop").onclick = closeSheet;
   bindSearch();

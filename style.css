@@ -266,3 +266,15 @@ section h2 { margin: 10px 0 8px; font-size: 17px; }
   border-radius: 6px; background: #222;
 }
 .sheet-grid { padding: 0 0 16px; }
+
+.detail-actions { display: flex; gap: 8px; margin-top: 12px; }
+.detail-actions .btn { margin: 0; }
+#dWatch { flex: 1; }
+#dWatch:disabled { opacity: .45; cursor: default; }
+.episode .progress {
+  height: 4px; margin-top: 8px; border-radius: 999px;
+  background: var(--surface-2); overflow: hidden;
+}
+.episode .progress i { display: block; height: 100%; background: #fff; }
+.episode.watched img, .episode.watched .thumb-fallback { opacity: .45; }
+.episode.watched .name { color: var(--muted); }
