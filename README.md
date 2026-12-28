@@ -15,6 +15,7 @@ index.html                  visual shell (dark, black/white/gray)
 app.js                      home, search, details, follow, cache
 plugins.js                  active plugin list
 plugins/anilist.js          AniList search plugin
+plugins/anizip.js           ani.zip episode metadata plugin
 webshell.js                 JS <-> Android bridge (intents)
 lua-scripts/                REX Player scripts (progress)
 ```
@@ -47,6 +48,14 @@ The interface never sees the source format.
 
 A new plugin is a file in `plugins/` plus one line in
 `plugins.js`.
+
+Metadata plugins are separate: they only enrich the episode
+list of an item the search plugin already found, via
+`registerMetadataPlugin({ id, name, async episodes(ctx, item) })`
+returning `[{ number, title, overview, thumbnail, airingAt, runtime }]`.
+The bundled one uses ani.zip, keyed directly by AniList id with
+no API key. If a metadata plugin fails, the search plugin's own
+episode list stays on screen.
 
 ## Cache
 

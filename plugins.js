@@ -2,4 +2,5 @@
 // so a new plugin is a file in plugins/ plus one line here.
 window.PLUGIN_FILES = [
   "plugins/anilist.js",
+  "plugins/anizip.js",
 ];

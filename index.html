@@ -84,6 +84,22 @@
     font-size: 13px; font-weight: bold; padding: 6px 0;
     border-radius: 999px; }
   .pill:last-child { background: #262626; color: #ddd; }
+  #dEpisodes { margin-top: 22px; }
+  #dEpisodes h3 { font-size: 17px; margin: 0 0 10px; }
+  .episode { display: flex; gap: 12px; align-items: center;
+    padding: 8px 0; border-bottom: 1px solid #1e1e1e; }
+  .episode img, .episode .thumb-fallback { width: 112px; height: 63px;
+    flex: 0 0 112px; border-radius: 6px; object-fit: cover;
+    background: #1c1c1c; }
+  .episode .thumb-fallback { display: flex; align-items: center;
+    justify-content: center; font-size: 18px; font-weight: bold;
+    color: #888; }
+  .episode .info { min-width: 0; }
+  .episode .name { font-size: 15px; line-height: 1.3; }
+  .episode .sub { font-size: 13px; color: #999; margin-top: 3px; }
+  .episode .overview { font-size: 13px; color: #bbb; line-height: 1.4;
+    margin-top: 5px; display: -webkit-box; -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical; overflow: hidden; }
 </style>
 <script src="webshell.js"></script>
 <script src="plugins.js"></script>
@@ -109,6 +125,7 @@
     <p class="desc" id="dDesc"></p>
     <button class="btn" id="dFollow" type="button">Follow</button>
     <button class="btn ghost" id="dBack" type="button">Back</button>
+    <div id="dEpisodes"></div>
   </div>
 </div>
 

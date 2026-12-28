@@ -50,6 +50,41 @@ const plugin = {
   recent(ctx) { return this._list(ctx, ["START_DATE_DESC"]); },
   search(ctx, query) { return this._list(ctx, ["SEARCH_MATCH"], query); },
 
+  // AniList has no per-episode synopsis: streamingEpisodes gives
+  // title/thumbnail for some shows, airingSchedule gives air dates.
+  // Merge both by episode number; fall back to plain numbering.
+  _episodes(m) {
+    const byNumber = new Map();
+    for (const node of (m.airingSchedule && m.airingSchedule.nodes) || []) {
+      byNumber.set(node.episode, {
+        number: node.episode, title: null, thumbnail: null,
+        airingAt: node.airingAt, url: null, site: null,
+      });
+    }
+    for (const ep of m.streamingEpisodes || []) {
+      const match = /episode\s+(\d+)/i.exec(ep.title || "");
+      const number = match ? Number(match[1]) : byNumber.size + 1;
+      const title = (ep.title || "").replace(/^episode\s+\d+\s*[-–:]\s*/i, "");
+      const existing = byNumber.get(number) || { number, airingAt: null };
+      byNumber.set(number, {
+        ...existing,
+        title: title || null,
+        thumbnail: ep.thumbnail || null,
+        url: ep.url || null,
+        site: ep.site || null,
+      });
+    }
+    if (byNumber.size) {
+      return [...byNumber.values()].sort((a, b) => a.number - b.number);
+    }
+    const total = m.episodes ||
+      (m.nextAiringEpisode ? m.nextAiringEpisode.episode - 1 : 0);
+    return Array.from({ length: total }, (_, i) => ({
+      number: i + 1, title: null, thumbnail: null,
+      airingAt: null, url: null, site: null,
+    }));
+  },
+
   async details(ctx, id) {
     const data = await this._query(ctx, `
       query ($id: Int) {
@@ -59,6 +94,10 @@ const plugin = {
           averageScore seasonYear episodes status genres description
           duration format season
           nextAiringEpisode { episode airingAt }
+          streamingEpisodes { title thumbnail url site }
+          airingSchedule(notYetAired: false, perPage: 50) {
+            nodes { episode airingAt }
+          }
         }
       }`, { id });
     const item = this._normalize(data.Media);
@@ -66,6 +105,7 @@ const plugin = {
     item.format = data.Media.format;
     item.season = data.Media.season;
     item.nextEpisode = data.Media.nextAiringEpisode;
+    item.episodesList = this._episodes(data.Media);
     return item;
   },
 };

@@ -1,9 +1,12 @@
 const plugins = [];
+const metadataPlugins = [];
 window.registerPlugin = (plugin) => plugins.push(plugin);
+window.registerMetadataPlugin = (plugin) => metadataPlugins.push(plugin);
 
 const TTL = {
   trending: 6 * 3600e3, popular: 6 * 3600e3, recent: 6 * 3600e3,
   search: 24 * 3600e3, details: 7 * 24 * 3600e3,
+  episodes: 7 * 24 * 3600e3,
 };
 
 const cache = {
@@ -31,7 +34,8 @@ const ctx = {
 // and refreshes via onUpdate; no cache waits for the network.
 async function callPlugin(plugin, method, arg, onUpdate) {
   const key = plugin.id + ":" + method +
-    (arg !== undefined ? ":" + String(arg).toLowerCase() : "");
+    (arg !== undefined ? ":" +
+      String(arg && arg.id !== undefined ? arg.id : arg).toLowerCase() : "");
   const hit = cache.get(key);
   const fresh = hit && Date.now() - hit.savedAt < hit.ttl;
   const run = async () => {
@@ -160,6 +164,28 @@ async function openDetail(id) {
       (fresh) => { if (current && current.id === id) showDetail(fresh); });
   } catch (e) { alert("Error: " + e.message); return; }
   showDetail(current);
+  enrichEpisodes(current);
+}
+
+// Metadata plugins only enrich the episode list; any failure
+// keeps the search plugin's own episodes on screen.
+async function enrichEpisodes(item) {
+  for (const meta of metadataPlugins) {
+    try {
+      const rich = await callPlugin(meta, "episodes", item,
+        () => { if (current && current.id === item.id) enrichEpisodes(item); });
+      if (!rich.length || !current || current.id !== item.id) continue;
+      const byNumber = new Map(
+        (item.episodesList || []).map((ep) => [ep.number, ep]));
+      item.episodesList = rich.map((ep) => ({
+        ...(byNumber.get(ep.number) || {}),
+        ...Object.fromEntries(
+          Object.entries(ep).filter(([, v]) => v != null)),
+      }));
+      renderEpisodes(item);
+      return;
+    } catch { /* keep AniList episodes */ }
+  }
 }
 
 function showDetail(item) {
@@ -176,10 +202,48 @@ function showDetail(item) {
   $("dGenres").innerHTML = (item.genres || [])
     .map((g) => '<span class="chip">' + g + "</span>").join("");
   $("dDesc").textContent = item.description || "No synopsis.";
+  renderEpisodes(item);
   updateFollowBtn();
   $("home").style.display = "none";
   $("detail").style.display = "block";
   window.scrollTo(0, 0);
+}
+
+function renderEpisodes(item) {
+  const box = $("dEpisodes");
+  const list = item.episodesList && item.episodesList.length
+    ? item.episodesList
+    : Array.from({ length: item.episodes || 0 }, (_, i) => ({
+        number: i + 1,
+      }));
+  if (!list.length) { box.innerHTML = ""; return; }
+  box.innerHTML = "<h3>Episodes</h3>";
+  for (const ep of list) {
+    const row = document.createElement("div");
+    row.className = "episode";
+    row.innerHTML = (ep.thumbnail
+      ? '<img loading="lazy" alt="">'
+      : '<div class="thumb-fallback">' + ep.number + "</div>") +
+      '<div class="info"><div class="name"></div>' +
+      '<div class="sub"></div></div>';
+    if (ep.thumbnail) row.querySelector("img").src = ep.thumbnail;
+    row.querySelector(".name").textContent =
+      "Episode " + ep.number + (ep.title ? " — " + ep.title : "");
+    row.querySelector(".sub").textContent = [
+      ep.airingAt
+        ? new Date(ep.airingAt * 1000).toLocaleDateString()
+        : null,
+      ep.runtime ? ep.runtime + " min" : null,
+      ep.site,
+    ].filter(Boolean).join("  ·  ");
+    if (ep.overview) {
+      const overview = document.createElement("div");
+      overview.className = "overview";
+      overview.textContent = ep.overview;
+      row.querySelector(".info").appendChild(overview);
+    }
+    box.appendChild(row);
+  }
 }
 
 function updateFollowBtn() {
