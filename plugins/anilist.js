@@ -1,0 +1,73 @@
+// Plugin de pesquisa: objeto simples, métodos sob demanda.
+// Recebe ctx { fetch, cache, log } do app; não acessa DOM nem
+// localStorage direto, então dá para testar no Node com ctx falso.
+const plugin = {
+  id: "anilist",
+  name: "AniList",
+
+  async _query(ctx, query, variables) {
+    const res = await ctx.fetch("https://graphql.anilist.co", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query, variables }),
+    });
+    const json = await res.json();
+    if (json.errors) throw new Error(json.errors[0].message);
+    return json.data;
+  },
+
+  _normalize(m) {
+    return {
+      id: m.id,
+      title: m.title.english || m.title.romaji || m.title.native,
+      cover: m.coverImage && m.coverImage.large,
+      banner: m.bannerImage,
+      score: m.averageScore,
+      year: m.seasonYear,
+      episodes: m.episodes,
+      status: m.status,
+      genres: m.genres || [],
+      description: (m.description || "").replace(/<[^>]+>/g, ""),
+    };
+  },
+
+  async _list(ctx, sort, search) {
+    const data = await this._query(ctx, `
+      query ($sort: [MediaSort], $search: String) {
+        Page(page: 1, perPage: 24) {
+          media(type: ANIME, sort: $sort, search: $search, isAdult: false) {
+            id title { romaji english native }
+            coverImage { large } bannerImage
+            averageScore seasonYear episodes status genres description
+          }
+        }
+      }`, { sort, search: search || undefined });
+    return data.Page.media.map((m) => this._normalize(m));
+  },
+
+  trending(ctx) { return this._list(ctx, ["TRENDING_DESC"]); },
+  popular(ctx) { return this._list(ctx, ["POPULARITY_DESC"]); },
+  recent(ctx) { return this._list(ctx, ["START_DATE_DESC"]); },
+  search(ctx, query) { return this._list(ctx, ["SEARCH_MATCH"], query); },
+
+  async details(ctx, id) {
+    const data = await this._query(ctx, `
+      query ($id: Int) {
+        Media(id: $id, type: ANIME) {
+          id title { romaji english native }
+          coverImage { large } bannerImage
+          averageScore seasonYear episodes status genres description
+          duration format season
+          nextAiringEpisode { episode airingAt }
+        }
+      }`, { id });
+    const item = this._normalize(data.Media);
+    item.duration = data.Media.duration;
+    item.format = data.Media.format;
+    item.season = data.Media.season;
+    item.nextEpisode = data.Media.nextAiringEpisode;
+    return item;
+  },
+};
+
+registerPlugin(plugin);
