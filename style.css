@@ -193,6 +193,7 @@ section h2 { margin: 10px 0 8px; font-size: 17px; }
 .episode .info {
   display: flex;
   flex-direction: column;
+  flex: 1;
   min-width: 0;
   min-height: 81px;
 }
@@ -215,7 +216,8 @@ section h2 { margin: 10px 0 8px; font-size: 17px; }
 }
 .source-card .source-name { font-size: 16px; font-weight: bold; }
 .source-card .found { margin-top: 6px; color: var(--muted); font-size: 14px; }
-.source-card .actions { display: flex; gap: 8px; margin-top: 12px; }
+.source-card .actions { display: flex; flex-wrap: wrap; gap: 8px;
+  margin-top: 12px; }
 .source-card .actions .btn { margin: 0; padding: 9px 14px; font-size: 14px; }
 .episode.playable { cursor: pointer; }
 .episode .play { align-self: center; font-size: 20px; color: #fff; }
@@ -278,3 +280,40 @@ section h2 { margin: 10px 0 8px; font-size: 17px; }
 .episode .progress i { display: block; height: 100%; background: #fff; }
 .episode.watched img, .episode.watched .thumb-fallback { opacity: .45; }
 .episode.watched .name { color: var(--muted); }
+
+/* Wide screens (landscape phone, tablet): center the content,
+   let grids use the extra width instead of stretching cards. */
+@media (min-width: 700px) {
+  header, #home, #detail .body {
+    max-width: 960px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); }
+  #detail .banner { height: 300px; }
+  #detail .desc { max-width: 70ch; }
+  .detail-actions { max-width: 520px; }
+  #dWatch { flex: 0 1 300px; min-width: 220px; }
+  #dEpisodes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 28px;
+  }
+  #dEpisodes h3 { grid-column: 1 / -1; }
+  .sheet-panel {
+    left: 50%;
+    right: auto;
+    width: min(640px, 100%);
+    transform: translateX(-50%);
+  }
+}
+
+/* Narrow screens: keep the episode thumbnail from squeezing text. */
+@media (max-width: 380px) {
+  .episode img, .episode .thumb-fallback {
+    flex-basis: 112px;
+    width: 112px;
+    height: 63px;
+  }
+  .episode .info { min-height: 63px; }
+}
