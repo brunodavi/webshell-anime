@@ -12,7 +12,7 @@ const plugin = {
       body: JSON.stringify({ query, variables }),
     });
     if (res.status === 429 && !retried) {
-      const wait = Number(res.headers.get("Retry-After") || 5);
+      const wait = Math.min(Number(res.headers.get("Retry-After") || 5), 5);
       await new Promise((r) => setTimeout(r, wait * 1000));
       return this._query(ctx, query, variables, true);
     }
@@ -52,28 +52,29 @@ const plugin = {
 
   trending(ctx, page) { return this._list(ctx, ["TRENDING_DESC"], null, page); },
   popular(ctx, page) { return this._list(ctx, ["POPULARITY_DESC"], null, page); },
-  // Currently airing only: RELEASING excludes future releases, and
-  // requiring a score and a next episode keeps just shows that are
-  // actively getting new episodes.
+  // Newest releases first, by start date: this year on the first
+  // pages, then older years as you keep loading. Future releases
+  // are excluded by capping the start date at today.
   async recent(ctx, page = 1) {
+    const now = new Date();
+    const today = now.getFullYear() * 10000 +
+      (now.getMonth() + 1) * 100 + now.getDate();
     const data = await this._query(ctx, `
-      query ($page: Int) {
-        Page(page: $page, perPage: 18) {
-          media(type: ANIME, sort: [UPDATED_AT_DESC],
-                status: RELEASING, averageScore_greater: 0,
-                isAdult: false) {
+      query ($page: Int, $today: FuzzyDateInt) {
+        Page(page: $page, perPage: 9) {
+          media(type: ANIME, sort: [START_DATE_DESC],
+                startDate_lesser: $today,
+                status_not_in: [NOT_YET_RELEASED, CANCELLED],
+                startDate_greater: 10000101,
+                format_not_in: [MUSIC, MOVIE],
+                averageScore_greater: 0, isAdult: false) {
             id title { romaji english native }
             coverImage { large }
             averageScore seasonYear
-            nextAiringEpisode { episode airingAt }
           }
         }
-      }`, { page });
-    return data.Page.media
-      .filter((m) => m.averageScore && m.seasonYear &&
-        m.nextAiringEpisode)
-      .slice(0, 9)
-      .map((m) => this._normalize(m));
+      }`, { page, today });
+    return data.Page.media.map((m) => this._normalize(m));
   },
   search(ctx, query) { return this._list(ctx, ["SEARCH_MATCH"], query); },
 

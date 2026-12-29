@@ -207,24 +207,38 @@ function bindPullRefresh() {
     }
   }, { passive: true });
   document.addEventListener("touchend", async () => {
-    indicator.style.height = "0";
-    if (!pulling) return;
+    if (!pulling) { indicator.style.height = "0"; return; }
     pulling = false;
     startY = null;
+    indicator.style.height = "44px";
+    indicator.textContent = "↻ Refreshing…";
     for (const key of Object.keys(localStorage)) {
       if (/^cache:[^:]+:(recent|popular|trending)(:|$)/.test(key)) {
         localStorage.removeItem(key);
       }
     }
-    if (view.name === "search") runSearch(view.query);
-    else if (view.name === "list") loadList();
-    else loadHome();
+    try {
+      if (view.name === "search") await runSearch(view.query);
+      else if (view.name === "list") { delete listMemory[view.kind]; await loadList(); }
+      else await loadHome();
+    } finally {
+      indicator.style.height = "0";
+    }
   });
 }
 
-// Full list behind a home section title: same grid as search,
-// pages appended as the user scrolls near the bottom.
+// Full list behind a home section title: same grid as search.
+// State is explicit: `busy` guards requests, `footer` is the
+// status line, `done` stops pagination. Next page loads on a
+// swipe up at the bottom; nothing loads on scroll.
 let listState = null;
+// Loaded pages per section, kept while the app stays open so
+// returning from a detail restores the list where it was.
+const listMemory = {};
+
+function setListFooter(state, text) {
+  state.footer.textContent = text;
+}
 
 async function loadList() {
   const home = $("home");
@@ -234,61 +248,85 @@ async function loadList() {
   heading.textContent = view.title;
   const grid = document.createElement("div");
   grid.className = "grid";
-  const loading = document.createElement("div");
-  loading.className = "list-loading";
-  loading.textContent = "Loading…";
-  sec.append(heading, grid, loading);
+  const footer = document.createElement("div");
+  footer.className = "list-loading";
+  sec.append(heading, grid, footer);
   home.appendChild(sec);
-  listState = { kind: view.kind, page: 0, loading: false,
-    done: false, seen: new Set(), grid, loading };
-  await loadNextPage();
-  window.scrollTo(0, scrolls[viewKey(view)] || 0);
+  const saved = listMemory[view.kind];
+  listState = {
+    kind: view.kind,
+    page: saved ? saved.page : 0,
+    busy: false,
+    done: saved ? saved.done : false,
+    seen: new Set(saved ? saved.items.map((i) => i.id) : []),
+    items: saved ? saved.items : [],
+    grid,
+    footer,
+  };
+  for (const item of listState.items) grid.appendChild(card(item));
+  if (listState.items.length) {
+    setListFooter(listState,
+      listState.done ? "" : "↑ Swipe up to load more");
+  } else {
+    await loadNextPage();
+  }
+  if (view.name === "list") {
+    window.scrollTo(0, scrolls[viewKey(view)] || 0);
+  }
 }
 
 async function loadNextPage() {
   const state = listState;
-  if (!state || state.loading || state.done) return;
-  state.loading = true;
+  if (!state || state.busy || state.done) return;
+  state.busy = true;
+  setListFooter(state, "Loading…");
   try {
     const items = await callPlugin(activePlugin, state.kind,
       state.page + 1);
-    if (view.name !== "list" || listState !== state) return;
+    if (listState !== state) return;
     state.page += 1;
     let added = 0;
     for (const item of items) {
       if (state.seen.has(item.id)) continue;
       state.seen.add(item.id);
+      state.items.push(item);
       state.grid.appendChild(card(item));
       added += 1;
     }
-    if (!items.length || !added) {
+    listMemory[state.kind] = {
+      page: state.page, done: state.done, items: state.items,
+    };
+    if (!added) {
       state.done = true;
-      state.loading.textContent = state.seen.size ? "" : "Nothing here.";
+      setListFooter(state, state.seen.size ? "" : "Nothing here.");
+    } else {
+      setListFooter(state, "↑ Swipe up to load more");
     }
+    listMemory[state.kind].done = state.done;
   } catch (e) {
+    if (listState !== state) return;
     state.done = true;
-    state.loading.textContent = "Failed to load: " + e.message;
+    setListFooter(state, "Failed to load: " + e.message);
   } finally {
-    state.loading = false;
-  }
-  // Warm the cache with the next page a couple of seconds later, so
-  // scrolling down shows it instantly without bursting the API.
-  if (!state.done && view.name === "list" && listState === state) {
-    setTimeout(() => {
-      if (view.name === "list" && listState === state && !state.done) {
-        callPlugin(activePlugin, state.kind, state.page + 1)
-          .catch(() => {});
-      }
-    }, 2500);
+    state.busy = false;
   }
 }
 
-window.addEventListener("scroll", () => {
-  if (view.name !== "list") return;
-  const nearBottom = window.innerHeight + window.scrollY >
-    document.body.scrollHeight - 600;
-  if (nearBottom) loadNextPage();
-}, { passive: true });
+function bindSwipeLoadMore() {
+  let startY = null;
+  document.addEventListener("touchstart", (ev) => {
+    const atBottom = window.innerHeight + window.scrollY >=
+      document.body.scrollHeight - 4;
+    startY = view.name === "list" && atBottom
+      ? ev.touches[0].clientY : null;
+  }, { passive: true });
+  document.addEventListener("touchend", (ev) => {
+    if (startY === null) return;
+    const dy = ev.changedTouches[0].clientY - startY;
+    startY = null;
+    if (dy < -70) loadNextPage();
+  }, { passive: true });
+}
 
 let searchTimer;
 
@@ -793,6 +831,7 @@ async function start() {
   document.querySelector(".sheet-backdrop").onclick = closeSheet;
   bindSearch();
   bindPullRefresh();
+  bindSwipeLoadMore();
   history.replaceState(view, "");
   renderView();
 }
