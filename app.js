@@ -26,10 +26,66 @@ const cache = {
   },
 };
 
+// Verbose mode (config.json): timestamped log of everything the
+// app does, kept in memory and copyable for bug reports.
+const verbose = window.APP_CONFIG?.verbose === true;
+const logBuffer = [];
+function vlog(...args) {
+  if (!verbose) return;
+  const line = new Date().toISOString().slice(11, 23) + " " +
+    args.map((a) => typeof a === "string" ? a
+      : JSON.stringify(a)).join(" ");
+  logBuffer.push(line);
+  if (logBuffer.length > 500) logBuffer.shift();
+  console.log("[verbose]", line);
+}
+if (verbose) {
+  window.addEventListener("error", (e) =>
+    vlog("window error:", e.message, e.filename + ":" + e.lineno));
+  window.addEventListener("unhandledrejection", (e) =>
+    vlog("unhandled rejection:", String(e.reason?.stack || e.reason)));
+  const copyBtn = document.createElement("button");
+  copyBtn.textContent = "Copy log";
+  copyBtn.style.cssText = "position:fixed;left:8px;bottom:8px;" +
+    "z-index:9999;background:#222;color:#fff;border:1px solid #555;" +
+    "border-radius:8px;padding:8px 12px";
+  copyBtn.onclick = async () => {
+    const text = logBuffer.join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      copyBtn.textContent = "Copied " + logBuffer.length + " lines";
+    } catch {
+      prompt("Copy the log:", text);
+    }
+    setTimeout(() => copyBtn.textContent = "Copy log", 2000);
+  };
+  document.addEventListener("DOMContentLoaded", () =>
+    document.body.appendChild(copyBtn));
+  vlog("verbose on, config:", window.APP_CONFIG);
+}
+
 const ctx = {
-  fetch: (...args) => fetch(...args),
+  // Every plugin request times out: a hung source must surface as
+  // an error on screen, never as infinite loading.
+  fetch: async (url, options = {}) => {
+    const started = performance.now();
+    vlog("fetch", options.method || "GET", url);
+    try {
+      const res = await fetch(url, {
+        ...options,
+        signal: options.signal || AbortSignal.timeout(15000),
+      });
+      vlog("fetch done", res.status, url,
+        Math.round(performance.now() - started) + "ms");
+      return res;
+    } catch (e) {
+      vlog("fetch failed", url, e.name, e.message,
+        Math.round(performance.now() - started) + "ms");
+      throw e;
+    }
+  },
   cache,
-  log: (...args) => console.log("[plugin]", ...args),
+  log: (...args) => { console.log("[plugin]", ...args); vlog("[plugin]", ...args); },
 };
 
 // Fresh cache returns directly; stale cache returns immediately
@@ -40,10 +96,21 @@ async function callPlugin(plugin, method, arg, onUpdate) {
       String(arg && arg.id !== undefined ? arg.id : arg).toLowerCase() : "");
   const hit = cache.get(key);
   const fresh = hit && Date.now() - hit.savedAt < hit.ttl;
+  vlog("callPlugin", key, fresh ? "cache fresh"
+    : hit ? "cache stale, revalidating" : "cache miss");
   const run = async () => {
-    const data = await plugin[method](ctx, arg);
-    cache.set(key, data, TTL[method] || 3600e3);
-    return data;
+    const started = performance.now();
+    try {
+      const data = await plugin[method](ctx, arg);
+      vlog("callPlugin done", key,
+        Array.isArray(data) ? data.length + " items" : typeof data,
+        Math.round(performance.now() - started) + "ms");
+      cache.set(key, data, TTL[method] || 3600e3);
+      return data;
+    } catch (e) {
+      vlog("callPlugin failed", key, e.name, e.message);
+      throw e;
+    }
   };
   if (fresh) return hit.data;
   if (hit) {
@@ -141,6 +208,7 @@ function navigate(state, push = true) {
 }
 
 function renderView() {
+  vlog("renderView", view);
   const input = $("search");
   input.value = view.name === "search" ? view.query : "";
   $("clearSearch").style.display = input.value ? "flex" : "none";
@@ -413,7 +481,9 @@ async function enrichEpisodes(item) {
 
 // Source plugins provide playable episodes. Contract:
 //   search(ctx, query)   -> [{id, title, cover, year, score}]
-//   episodes(ctx, match) -> [{number, animeId, stream, title?}]
+//   episodes(ctx, match) -> [{number, animeId, stream?, title?}]
+// Real sources resolve the stream lazily in streams(); only the
+// mock carries a ready `stream` URL on each episode.
 //   streams(ctx, episode)-> [{name, url, type, headers?, subs?}]
 // The match between the catalog item and the source entry is kept
 // per anime, so a wrong auto-match can be corrected once.
@@ -437,9 +507,13 @@ function openSheet(title) {
   $("sheetTitle").textContent = title;
   $("sheetBody").innerHTML = "";
   $("sheet").hidden = false;
+  document.body.classList.add("sheet-open");
   return $("sheetBody");
 }
-function closeSheet() { $("sheet").hidden = true; }
+function closeSheet() {
+  $("sheet").hidden = true;
+  document.body.classList.remove("sheet-open");
+}
 
 async function loadSource(item) {
   activeSource = preferredSource();
@@ -497,6 +571,68 @@ function renderSourceCard(item, note) {
   box.appendChild(cardEl);
 }
 
+// User-imported source plugins: the plugin file's code is kept in
+// localStorage and evaluated on startup, so sources can live
+// outside the repository. Same contract as plugins/ files: the
+// code calls registerSourcePlugin(plugin).
+function loadCustomSources() {
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem("app.customSources") || "{}");
+  } catch { saved = {}; }
+  for (const [id, code] of Object.entries(saved)) {
+    try {
+      new Function(code)();
+      vlog("custom source loaded:", id);
+    } catch (e) {
+      vlog("custom source failed:", id, e.message);
+    }
+  }
+}
+
+function importSourceFile(item) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = "*/*";
+  input.style.display = "none";
+  document.body.appendChild(input);
+  input.onchange = async () => {
+    const file = input.files[0];
+    input.remove();
+    if (!file) return;
+    const code = await file.text();
+    const before = sourcePlugins.length;
+    try {
+      new Function(code)();
+    } catch (e) {
+      alert("Could not load source: " + e.message);
+      return;
+    }
+    const added = sourcePlugins.slice(before);
+    if (!added.length) {
+      alert("That file did not register a source plugin.");
+      return;
+    }
+    let saved = {};
+    try {
+      saved = JSON.parse(
+        localStorage.getItem("app.customSources") || "{}");
+    } catch { saved = {}; }
+    for (const plugin of added) saved[plugin.id] = code;
+    try {
+      localStorage.setItem("app.customSources", JSON.stringify(saved));
+    } catch {
+      alert("Source loaded, but localStorage is full: " +
+        "it will not survive a restart.");
+    }
+    vlog("custom source imported:", added.map((p) => p.id).join(","));
+    localStorage.setItem("app.source", added[0].id);
+    closeSheet();
+    loadSource(item);
+  };
+  input.click();
+}
+
 function openSourcePicker(item) {
   const body = openSheet("Select source");
   for (const source of sourcePlugins) {
@@ -516,6 +652,11 @@ function openSourcePicker(item) {
     };
     body.appendChild(row);
   }
+  const add = document.createElement("button");
+  add.className = "btn ghost";
+  add.textContent = "+ Add source from file";
+  add.onclick = () => importSourceFile(item);
+  body.appendChild(add);
 }
 
 function openWrongTitle(item) {
@@ -642,7 +783,7 @@ async function refreshProgress(item) {
 // Continue target: furthest episode started but not finished,
 // otherwise the first unwatched playable one.
 function watchTarget(item) {
-  const playable = sourceEpisodes.filter((ep) => ep.stream);
+  const playable = sourceEpisodes;
   if (!playable.length) return null;
   const started = playable.filter((ep) => {
     const progress = episodeProgress(item, ep.number);
@@ -677,17 +818,41 @@ function updateWatchBtn(item) {
     : null;
 }
 
-async function playEpisode(item, episode, resume) {
-  const list = sourceEpisodes.filter((ep) => ep.number >= episode.number);
-  if (!list.length) return;
-  let streams = [];
+async function resolveStream(episode) {
   try {
-    streams = await activeSource.streams(ctx, episode);
+    const streams = await activeSource.streams(ctx, episode);
+    if (streams.length) return streams[0];
   } catch { /* fall back to the episode's own stream */ }
-  const first = streams[0] || { url: episode.stream };
-  const urls = list.map((ep) =>
-    ep.number === episode.number ? first.url : ep.stream);
-  const titles = list.map((ep) => item.title + " EP" + ep.number);
+  return episode.stream ? { url: episode.stream } : null;
+}
+
+async function playEpisode(item, episode, resume) {
+  // The REX playlist is static, so streams for the clicked episode
+  // and the next ones are resolved up front. Capped: resolving a
+  // whole 200-episode series would hammer the source.
+  const list = sourceEpisodes
+    .filter((ep) => ep.number >= episode.number).slice(0, 12);
+  if (!list.length) return;
+  const firstStream = await resolveStream(list[0]);
+  if (!firstStream) {
+    alert("No stream found for EP" + episode.number);
+    return;
+  }
+  const rest = await Promise.race([
+    Promise.all(list.slice(1).map(async (ep) => ({
+      ep, stream: await resolveStream(ep),
+    }))),
+    new Promise((r) => setTimeout(() => r([]), 8000)),
+  ]);
+  const resolved = [{ ep: list[0], stream: firstStream }, ...rest];
+  const playable = resolved.filter((r) => r.stream);
+  if (!playable.length) {
+    alert("No stream found for EP" + episode.number);
+    return;
+  }
+  const first = playable[0].stream;
+  const urls = playable.map((r) => r.stream.url);
+  const titles = playable.map((r) => item.title + " EP" + r.ep.number);
   const extras = {
     video_list: { $type: "uriArray", value: urls },
     "video_list.name": titles,
@@ -769,7 +934,7 @@ function renderEpisodes(item) {
       '<div class="sub"></div></div>';
     if (ep.thumbnail) row.querySelector("img").src = ep.thumbnail;
     const playable = sourceEpisodes.find((s) => s.number === ep.number);
-    if (playable && playable.stream) {
+    if (playable) {
       row.classList.add("playable");
       const play = document.createElement("div");
       play.className = "play";
@@ -814,6 +979,7 @@ function updateFollowBtn() {
 
 async function start() {
   const loaded = await loadPlugins();
+  loadCustomSources();
   activePlugin = loaded[0];
   if (!activePlugin) {
     showMessage("No plugin loaded.");

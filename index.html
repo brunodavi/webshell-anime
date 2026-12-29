@@ -4,6 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Web Shell — Anime</title>
+<script>
+// Local config: config.json (gitignored, never shipped) overrides
+// the defaults in config.example.json. Read synchronously before
+// anything else so Eruda and verbose logging capture plugin load
+// errors and network calls from the very start. Without the file
+// the defaults apply and this is a no-op.
+window.APP_CONFIG = { eruda: false, verbose: false };
+try {
+  var xhr = new XMLHttpRequest();
+  xhr.open("GET", "config.json", false);
+  xhr.send();
+  Object.assign(window.APP_CONFIG, JSON.parse(xhr.responseText));
+} catch (e) { /* no config.json: defaults */ }
+if (window.APP_CONFIG.eruda) {
+  document.write('<script src="' +
+    'https://cdn.jsdelivr.net/npm/eruda@3.4.3/eruda.js"><\/script>');
+  document.write('<script>eruda.init()<\/script>');
+}
+</script>
 <link rel="stylesheet" href="style.css">
 <script src="webshell.js"></script>
 <script src="plugins.js"></script>
