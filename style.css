@@ -337,3 +337,18 @@ body.sheet-open { overflow: hidden; }
 section h2.more { cursor: pointer; }
 section h2 .chev { color: var(--muted); font-weight: normal; }
 .list-loading { padding: 16px; text-align: center; color: var(--muted); }
+
+.source-card .option-row { display: flex; flex-wrap: wrap; gap: 8px;
+  align-items: center; margin-top: 12px; }
+.source-card .option-label { color: var(--muted); font-size: 14px;
+  margin-right: 2px; }
+.source-card .chip { background: transparent; color: var(--text);
+  border: 1px solid var(--muted); border-radius: 999px;
+  padding: 7px 13px; font-size: 14px; }
+.source-card .chip.active { background: var(--text); color: #000;
+  border-color: var(--text); font-weight: bold; }
+
+.source-card .option-select { background: transparent;
+  color: var(--text); border: 1px solid var(--muted);
+  border-radius: 999px; padding: 8px 14px; font-size: 14px; }
+.source-card .option-select option { background: #111; }

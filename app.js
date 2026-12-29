@@ -89,6 +89,54 @@ if (verbose) {
       vlog("debug.play result:", result);
       return result;
     },
+    // Serves one stream through the local server: the manifest is
+    // rewritten so segments become /seg/<n>.m4s proxy routes with
+    // the source headers, then REX opens the local .m3u8.
+    serveTest: async (stream) => {
+      const manifestUrl = stream.url;
+      const headers = stream.headers || {};
+      const base = manifestUrl.slice(0, manifestUrl.lastIndexOf("/") + 1);
+      const segments = [];
+      const handler = async (req) => {
+        vlog("serve:", req.method, req.path);
+        if (req.path === "/ep.m3u8") {
+          const res = await fetch(manifestUrl, { headers });
+          const text = await res.text();
+          segments.length = 0;
+          const fix = (uri) => {
+            const abs = uri.startsWith("http") ? uri : base + uri;
+            const name = "/seg/" + segments.length + ".m4s";
+            segments.push(abs);
+            return name;
+          };
+          const body = text.split("\n").map((line) => {
+            const t = line.trim();
+            if (!t) return line;
+            if (t.startsWith("#")) {
+              return line.replace(/URI="([^"]+)"/g,
+                (_, uri) => 'URI="' + fix(uri) + '"');
+            }
+            return fix(t);
+          }).join("\n");
+          return {
+            status: 200,
+            headers: { "Content-Type": "application/vnd.apple.mpegurl" },
+            body,
+          };
+        }
+        const seg = req.path.match(/^\/seg\/(\d+)\.m4s/);
+        if (seg && segments[Number(seg[1])]) {
+          const proxyHeaders = { ...headers };
+          if (req.headers.range) proxyHeaders.Range = req.headers.range;
+          return { proxy: segments[Number(seg[1])], headers: proxyHeaders };
+        }
+        return { status: 404, body: "not found: " + req.path };
+      };
+      const serverBase = await WebShell.serve(handler);
+      vlog("local server:", serverBase);
+      return window.debug.play(serverBase + "/ep.m3u8",
+        { title: "debug serve" });
+    },
     playlist: async (urls, opts = {}) => {
       const titles = urls.map((_, i) => "debug EP" + (i + 1));
       const intent = {
@@ -142,10 +190,11 @@ const ctx = {
 
 // Fresh cache returns directly; stale cache returns immediately
 // and refreshes via onUpdate; no cache waits for the network.
-async function callPlugin(plugin, method, arg, onUpdate) {
+async function callPlugin(plugin, method, arg, onUpdate, extra) {
   const key = plugin.id + ":" + method +
     (arg !== undefined ? ":" +
-      String(arg && arg.id !== undefined ? arg.id : arg).toLowerCase() : "");
+      String(arg && arg.id !== undefined ? arg.id : arg).toLowerCase() : "") +
+    (extra !== undefined ? ":" + JSON.stringify(extra) : "");
   const hit = cache.get(key);
   const fresh = hit && Date.now() - hit.savedAt < hit.ttl;
   vlog("callPlugin", key, fresh ? "cache fresh"
@@ -153,7 +202,7 @@ async function callPlugin(plugin, method, arg, onUpdate) {
   const run = async () => {
     const started = performance.now();
     try {
-      const data = await plugin[method](ctx, arg);
+      const data = await plugin[method](ctx, arg, extra);
       vlog("callPlugin done", key,
         Array.isArray(data) ? data.length + " items" : typeof data,
         Math.round(performance.now() - started) + "ms");
@@ -537,11 +586,19 @@ async function enrichEpisodes(item) {
 // Real sources resolve the stream lazily in streams(); only the
 // mock carries a ready `stream` URL on each episode.
 //   streams(ctx, episode)-> [{name, url, type, headers?, subs?}]
+// Optional per-anime choices the plugin defines itself (season,
+// dubbed/subbed, ...): the app renders them as chip rows in the
+// source card and passes the selection back to episodes().
+//   options(ctx, match)  -> [{id, label, default?,
+//                              choices: [{value, label}]}]
+//   episodes(ctx, match, selection)
 // The match between the catalog item and the source entry is kept
 // per anime, so a wrong auto-match can be corrected once.
 let activeSource = null;
 let sourceMatch = null;
 let sourceEpisodes = [];
+let sourceOptions = [];
+let sourceSelection = {};
 
 const matches = () =>
   JSON.parse(localStorage.getItem("app.matches") || "{}");
@@ -571,6 +628,8 @@ async function loadSource(item) {
   activeSource = preferredSource();
   sourceMatch = null;
   sourceEpisodes = [];
+  sourceOptions = [];
+  sourceSelection = {};
   renderSourceCard(item, "Searching source…");
   if (!activeSource) return renderSourceCard(item, "No source plugin.");
   try {
@@ -587,8 +646,20 @@ async function loadSource(item) {
     if (!sourceMatch) {
       return renderSourceCard(item, "Not found in this source.");
     }
-    sourceEpisodes = await callPlugin(activeSource, "episodes",
-      sourceMatch);
+    if (activeSource.options) {
+      sourceOptions = await callPlugin(activeSource, "options",
+        sourceMatch).catch(() => []);
+      const saved = JSON.parse(
+        localStorage.getItem("app.sourceOptions") || "{}");
+      sourceSelection = saved[item.id + ":" + activeSource.id] || {};
+      for (const opt of sourceOptions) {
+        if (sourceSelection[opt.id] === undefined) {
+          sourceSelection[opt.id] = opt.default ??
+            opt.choices[0]?.value;
+        }
+      }
+    }
+    await loadSourceEpisodes(item);
     if (current && current.id === item.id) {
       renderSourceCard(item);
       renderEpisodes(item);
@@ -597,6 +668,13 @@ async function loadSource(item) {
   } catch (e) {
     renderSourceCard(item, "Source error: " + e.message);
   }
+}
+
+async function loadSourceEpisodes(item) {
+  sourceEpisodes = await callPlugin(activeSource, "episodes",
+    sourceMatch, null, sourceSelection);
+  // Some sources (Aniyomi-style) list newest first.
+  sourceEpisodes.sort((a, b) => a.number - b.number);
 }
 
 function renderSourceCard(item, note) {
@@ -620,6 +698,63 @@ function renderSourceCard(item, note) {
     openSourcePicker(item);
   cardEl.querySelector('[data-act="wrong"]').onclick = () =>
     openWrongTitle(item);
+  for (const opt of sourceOptions) {
+    const row = document.createElement("div");
+    row.className = "option-row";
+    const label = document.createElement("span");
+    label.className = "option-label";
+    label.textContent = opt.label;
+    row.appendChild(label);
+    const choose = async (value) => {
+      sourceSelection[opt.id] = value;
+      const saved = JSON.parse(
+        localStorage.getItem("app.sourceOptions") || "{}");
+      saved[item.id + ":" + activeSource.id] = sourceSelection;
+      localStorage.setItem("app.sourceOptions", JSON.stringify(saved));
+      renderSourceCard(item, "Loading episodes…");
+      try {
+        await loadSourceEpisodes(item);
+      } catch (e) {
+        return renderSourceCard(item, "Source error: " + e.message);
+      }
+      if (current && current.id === item.id) {
+        renderSourceCard(item);
+        renderEpisodes(item);
+        updateWatchBtn(item);
+      }
+    };
+    if (opt.choices.length > 4) {
+      // Many choices (e.g. 22 seasons) become a dropdown instead
+      // of a wall of chips.
+      const select = document.createElement("select");
+      select.className = "option-select";
+      for (const choice of opt.choices) {
+        const option = document.createElement("option");
+        option.value = choice.value;
+        option.textContent = choice.label;
+        option.selected =
+          String(sourceSelection[opt.id]) === String(choice.value);
+        select.appendChild(option);
+      }
+      select.onchange = () => {
+        const choice = opt.choices.find(
+          (c) => String(c.value) === select.value);
+        choose(choice ? choice.value : select.value);
+      };
+      row.appendChild(select);
+    } else {
+      for (const choice of opt.choices) {
+        const chip = document.createElement("button");
+        chip.className = "chip" +
+          (String(sourceSelection[opt.id]) === String(choice.value)
+            ? " active" : "");
+        chip.textContent = choice.label;
+        chip.onclick = () => choose(choice.value);
+        row.appendChild(chip);
+      }
+    }
+    cardEl.appendChild(row);
+  }
   box.appendChild(cardEl);
 }
 
@@ -872,8 +1007,21 @@ function openWrongTitle(item) {
 const progressAll = () =>
   JSON.parse(localStorage.getItem("app.progress") || "{}");
 
+// Playlist title for an episode: "EP1 - <ani.zip name>".
+// Progress is keyed by this exact string, so lookup also tries
+// the older forms with the anime title.
+function episodeTitle(item, ep) {
+  const meta = (item.episodesList || [])
+    .find((e) => e.number === ep.number);
+  const name = meta?.title || ep.title;
+  return "EP" + ep.number + (name ? " - " + name : "");
+}
 function episodeProgress(item, number) {
-  return progressAll()[item.title + " EP" + number] || null;
+  const all = progressAll();
+  const title = episodeTitle(item, { number });
+  return all[title] ||
+    all[item.title + " " + title] ||
+    all[item.title + " EP" + number] || null;
 }
 function isWatched(progress) {
   return progress && progress.duration > 0 &&
@@ -959,53 +1107,112 @@ async function resolveStream(episode) {
   return episode.stream ? { url: episode.stream } : null;
 }
 
+// Serves the episode list through the shell's local server. Each
+// episode is a route resolved on demand by the source plugin when
+// the player asks for it, so the playlist can hold the whole rest
+// of the series without resolving anything up front. HLS manifests
+// are rewritten so disguised segments (.jpg) become /seg routes
+// with a media extension, proxied natively with the source headers.
+async function serveEpisodes(list) {
+  const byNumber = new Map(list.map((ep) => [ep.number, ep]));
+  const segments = new Map(); // "ep/index" -> {url, headers}
+  const handler = async (req) => {
+    vlog("serve:", req.method, req.path);
+    const seg = req.path.match(/^\/seg\/(\d+)\/(\d+)\.m4s/);
+    if (seg) {
+      const target = segments.get(seg[1] + "/" + seg[2]);
+      if (!target) return { status: 404, body: "unknown segment" };
+      const headers = { ...target.headers };
+      if (req.headers.range) headers.Range = req.headers.range;
+      return { proxy: target.url, headers };
+    }
+    const epMatch = req.path.match(/^\/ep\/(\d+)\.(m3u8|mp4|mkv)/);
+    if (!epMatch) return { status: 404, body: "not found: " + req.path };
+    const ep = byNumber.get(Number(epMatch[1]));
+    if (!ep) return { status: 404, body: "unknown episode" };
+    const stream = await resolveStream(ep);
+    if (!stream) return { status: 404, body: "no stream for EP" + ep.number };
+    const headers = stream.headers || {};
+    const isHls = (stream.type || "").includes("mpegurl") ||
+      !/\.(mp4|mkv|webm)(\?|$)/.test(stream.url);
+    if (!isHls) {
+      const proxyHeaders = { ...headers };
+      if (req.headers.range) proxyHeaders.Range = req.headers.range;
+      return { proxy: stream.url, headers: proxyHeaders };
+    }
+    const res = await fetch(stream.url, { headers });
+    if (!res.ok) return { status: 502, body: "manifest " + res.status };
+    const text = await res.text();
+    const base = stream.url.slice(0, stream.url.lastIndexOf("/") + 1);
+    let index = 0;
+    const fix = (uri) => {
+      const abs = uri.startsWith("http") ? uri : base + uri;
+      const name = "/seg/" + ep.number + "/" + index + ".m4s";
+      segments.set(ep.number + "/" + index, { url: abs, headers });
+      index++;
+      return name;
+    };
+    const body = text.split("\n").map((line) => {
+      const t = line.trim();
+      if (!t) return line;
+      if (t.startsWith("#")) {
+        return line.replace(/URI="([^"]+)"/g,
+          (_, uri) => 'URI="' + fix(uri) + '"');
+      }
+      return fix(t);
+    }).join("\n");
+    return {
+      status: 200,
+      headers: { "Content-Type": "application/vnd.apple.mpegurl" },
+      body,
+    };
+  };
+  return WebShell.serve(handler);
+}
+
 async function playEpisode(item, episode, resume) {
-  // The REX playlist is static, so streams for the clicked episode
-  // and the next ones are resolved up front. Capped: resolving a
-  // whole 200-episode series would hammer the source.
-  const list = sourceEpisodes
-    .filter((ep) => ep.number >= episode.number).slice(0, 12);
-  if (!list.length) return;
-  const firstStream = await resolveStream(list[0]);
+  // Whole series in number order: REX shows the position as
+  // index/total and starts at the item matching the intent data,
+  // so clicking EP2 opens 2/219, not 1/218.
+  const list = [...sourceEpisodes].sort((a, b) => a.number - b.number);
+  const startIndex = list.findIndex((ep) => ep.number === episode.number);
+  if (startIndex < 0) return;
+  // Fail fast if the clicked episode has no stream at all.
+  const firstStream = await resolveStream(list[startIndex]);
   if (!firstStream) {
     alert("No stream found for EP" + episode.number);
     return;
   }
-  const rest = await Promise.race([
-    Promise.all(list.slice(1).map(async (ep) => ({
-      ep, stream: await resolveStream(ep),
-    }))),
-    new Promise((r) => setTimeout(() => r([]), 8000)),
-  ]);
-  const resolved = [{ ep: list[0], stream: firstStream }, ...rest];
-  const playable = resolved.filter((r) => r.stream);
-  if (!playable.length) {
-    alert("No stream found for EP" + episode.number);
-    return;
+  let urls;
+  try {
+    const base = await serveEpisodes(list);
+    vlog("local server:", base);
+    urls = list.map((ep) => base + "/ep/" + ep.number + ".m3u8");
+  } catch (e) {
+    // Old shell without the local server: direct URL, first only.
+    vlog("local server unavailable, direct play:", e.message);
+    urls = [firstStream.url];
   }
-  const first = playable[0].stream;
-  const urls = playable.map((r) => r.stream.url);
-  const titles = playable.map((r) => item.title + " EP" + r.ep.number);
+  const titles = list.slice(0, urls.length)
+    .map((ep) => episodeTitle(item, ep));
+  const startUrl = urls.length > 1 ? urls[startIndex] : urls[0];
   const extras = {
     video_list: { $type: "uriArray", value: urls },
     "video_list.name": titles,
     video_list_is_explicit: true,
-    title: titles[0],
+    title: titles[startIndex] || titles[0],
   };
   if (resume && resume.position > 30 && !isWatched(resume)) {
     extras.position = Math.floor(resume.position * 1000);
   }
-  if (first.headers) {
-    extras.headers = Object.entries(first.headers).flat();
-  }
-  if (first.subs) {
-    extras.subs = { $type: "uriArray", value: first.subs };
-    extras["subs.enable"] = { $type: "uriArray", value: first.subs };
+  if (firstStream.subs) {
+    extras.subs = { $type: "uriArray", value: firstStream.subs };
+    extras["subs.enable"] = { $type: "uriArray", value: firstStream.subs };
   }
   const intent = {
     action: "android.intent.action.VIEW",
-    data: urls[0],
-    type: first.type || "video/*",
+    data: startUrl,
+    type: "application/vnd.apple.mpegurl",
     package: "xyz.mpv.rex",
     clipData: urls,
     flags: ["GRANT_READ_URI_PERMISSION"],
@@ -1053,11 +1260,18 @@ function showDetail(item) {
 
 function renderEpisodes(item) {
   const box = $("dEpisodes");
-  const list = item.episodesList && item.episodesList.length
+  let list = item.episodesList && item.episodesList.length
     ? item.episodesList
     : Array.from({ length: item.episodes || 0 }, (_, i) => ({
         number: i + 1,
       }));
+  // With a source selection active (e.g. one season), show only
+  // the episodes the source actually has, instead of the whole
+  // catalog list with most rows unplayable.
+  if (sourceEpisodes.length && sourceOptions.length) {
+    const available = new Set(sourceEpisodes.map((ep) => ep.number));
+    list = list.filter((ep) => available.has(ep.number));
+  }
   if (!list.length) { box.innerHTML = ""; return; }
   box.innerHTML = "<h3>Episodes</h3>";
   for (const ep of list) {

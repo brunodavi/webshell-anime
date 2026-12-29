@@ -13,6 +13,7 @@
       startActivityForResult: unavailable,
       toast: function (message) { console.log("[toast]", message); },
       reload: function () { location.reload(); },
+      serve: unavailable,
       sharedDir: ""
     };
     return;
@@ -20,6 +21,7 @@
 
   var nextId = 1;
   var pending = {};
+  var serveHandler = null;
 
   function call(method, intent) {
     return new Promise(function (resolve, reject) {
@@ -53,12 +55,40 @@
     // e.g. "/storage/emulated/0/Android/media/com.webshell"
     sharedDir: WebShellNative.getSharedDir(),
 
-    // content:// URI for a shared-folder file, to hand to other apps.
-    fileUri: function (name) {
-      return WebShellNative.fileUri(String(name));
+    // Local HTTP server on 127.0.0.1. The handler receives
+    // { method, path, headers } and returns (or resolves to)
+    // { status, headers, body } or { proxy: url, headers }.
+    // Resolves to the base URL, e.g. "http://127.0.0.1:54321".
+    serve: function (handler) {
+      serveHandler = handler;
+      var base = WebShellNative.startServer();
+      if (!base) {
+        return Promise.reject(new Error("local server failed to start"));
+      }
+      return Promise.resolve(base);
+    },
+    stopServer: function () {
+      serveHandler = null;
+      WebShellNative.stopServer();
     },
 
+
     // Called by the native side; not part of the public API.
+    _onRequest: function (id, request) {
+      var answer = function (spec) {
+        WebShellNative.respond(id, JSON.stringify(spec || {}));
+      };
+      if (!serveHandler) {
+        answer({ status: 404, body: "no handler" });
+        return;
+      }
+      Promise.resolve()
+        .then(function () { return serveHandler(request); })
+        .then(answer)
+        .catch(function (e) {
+          answer({ status: 500, body: String(e && e.message || e) });
+        });
+    },
     _onResult: function (id, payload) {
       var entry = pending[id];
       if (!entry) return;
