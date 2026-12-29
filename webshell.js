@@ -53,6 +53,11 @@
     // e.g. "/storage/emulated/0/Android/media/com.webshell"
     sharedDir: WebShellNative.getSharedDir(),
 
+    // content:// URI for a shared-folder file, to hand to other apps.
+    fileUri: function (name) {
+      return WebShellNative.fileUri(String(name));
+    },
+
     // Called by the native side; not part of the public API.
     _onResult: function (id, payload) {
       var entry = pending[id];

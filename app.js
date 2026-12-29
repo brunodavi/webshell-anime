@@ -27,7 +27,8 @@ const cache = {
 };
 
 // Verbose mode (config.json): timestamped log of everything the
-// app does, kept in memory and copyable for bug reports.
+// app does, kept in memory; copyLogs() in the Eruda console
+// copies it for bug reports.
 const verbose = window.APP_CONFIG?.verbose === true;
 const logBuffer = [];
 function vlog(...args) {
@@ -44,24 +45,75 @@ if (verbose) {
     vlog("window error:", e.message, e.filename + ":" + e.lineno));
   window.addEventListener("unhandledrejection", (e) =>
     vlog("unhandled rejection:", String(e.reason?.stack || e.reason)));
-  const copyBtn = document.createElement("button");
-  copyBtn.textContent = "Copy log";
-  copyBtn.style.cssText = "position:fixed;left:8px;bottom:8px;" +
-    "z-index:9999;background:#222;color:#fff;border:1px solid #555;" +
-    "border-radius:8px;padding:8px 12px";
-  copyBtn.onclick = async () => {
+  // No on-screen button: run copyLogs() from the Eruda console.
+  window.copyLogs = async () => {
     const text = logBuffer.join("\n");
     try {
       await navigator.clipboard.writeText(text);
-      copyBtn.textContent = "Copied " + logBuffer.length + " lines";
+      console.log("Copied " + logBuffer.length + " log lines");
     } catch {
       prompt("Copy the log:", text);
     }
-    setTimeout(() => copyBtn.textContent = "Copy log", 2000);
+    return text;
   };
-  document.addEventListener("DOMContentLoaded", () =>
-    document.body.appendChild(copyBtn));
   vlog("verbose on, config:", window.APP_CONFIG);
+  // Direct probes from the Eruda console, e.g.:
+  //   await debug.search("animefire", "naruto")
+  //   await debug.streams("animefire", episodeId)
+  //   await debug.play(url)            single, no playlist
+  //   await debug.play(url, {headers}) with headers
+  //   await debug.playlist([u1, u2])   integrated playlist
+  window.debug = {
+    sources: () => sourcePlugins.map((p) => p.id),
+    source: (id) => sourcePlugins.find((p) => p.id === id),
+    // ctx is declared below this block; read it lazily.
+    ctx: () => ctx,
+    search: (id, q) => window.debug.source(id).search(ctx, q),
+    episodes: (id, match) => window.debug.source(id).episodes(ctx, match),
+    streams: (id, episodeId) =>
+      window.debug.source(id).streams(ctx, { episodeId }),
+    play: async (url, opts = {}) => {
+      const intent = {
+        action: "android.intent.action.VIEW",
+        data: url,
+        type: opts.type || "application/vnd.apple.mpegurl",
+        package: opts.package || "xyz.mpv.rex",
+        extras: { title: opts.title || "debug play" },
+      };
+      if (opts.headers) {
+        intent.extras.headers = Object.entries(opts.headers).flat();
+      }
+      if (opts.flags) intent.flags = opts.flags;
+      vlog("debug.play intent:", intent);
+      const result = await WebShell.startActivityForResult(intent);
+      vlog("debug.play result:", result);
+      return result;
+    },
+    playlist: async (urls, opts = {}) => {
+      const titles = urls.map((_, i) => "debug EP" + (i + 1));
+      const intent = {
+        action: "android.intent.action.VIEW",
+        data: urls[0],
+        type: opts.type || "application/vnd.apple.mpegurl",
+        package: opts.package || "xyz.mpv.rex",
+        clipData: urls,
+        flags: ["GRANT_READ_URI_PERMISSION"],
+        extras: {
+          video_list: { $type: "uriArray", value: urls },
+          "video_list.name": titles,
+          video_list_is_explicit: true,
+          title: titles[0],
+        },
+      };
+      if (opts.headers) {
+        intent.extras.headers = Object.entries(opts.headers).flat();
+      }
+      vlog("debug.playlist intent:", intent);
+      const result = await WebShell.startActivityForResult(intent);
+      vlog("debug.playlist result:", result);
+      return result;
+    },
+  };
 }
 
 const ctx = {
@@ -575,14 +627,29 @@ function renderSourceCard(item, note) {
 // localStorage and evaluated on startup, so sources can live
 // outside the repository. Same contract as plugins/ files: the
 // code calls registerSourcePlugin(plugin).
-function loadCustomSources() {
-  let saved = {};
+function customSources() {
   try {
-    saved = JSON.parse(localStorage.getItem("app.customSources") || "{}");
-  } catch { saved = {}; }
-  for (const [id, code] of Object.entries(saved)) {
+    return JSON.parse(localStorage.getItem("app.customSources") || "{}");
+  } catch { return {}; }
+}
+
+function saveCustomSources(saved) {
+  localStorage.setItem("app.customSources", JSON.stringify(saved));
+}
+
+function loadCustomSources() {
+  for (const [id, entry] of Object.entries(customSources())) {
+    // Entries are code strings, or {code, name} for a renamed copy.
+    const code = typeof entry === "string" ? entry : entry.code;
+    const before = sourcePlugins.length;
     try {
       new Function(code)();
+      const plugin = sourcePlugins[before];
+      if (plugin) {
+        plugin.id = id;
+        if (entry.name) plugin.name = entry.name;
+        plugin.custom = true;
+      }
       vlog("custom source loaded:", id);
     } catch (e) {
       vlog("custom source failed:", id, e.message);
@@ -590,9 +657,25 @@ function loadCustomSources() {
   }
 }
 
+function removeCustomSource(item, source) {
+  if (!confirm('Remove source "' + source.name + '"?')) return;
+  const saved = customSources();
+  delete saved[source.id];
+  saveCustomSources(saved);
+  const index = sourcePlugins.indexOf(source);
+  if (index >= 0) sourcePlugins.splice(index, 1);
+  if (localStorage.getItem("app.source") === source.id) {
+    localStorage.removeItem("app.source");
+  }
+  vlog("custom source removed:", source.id);
+  openSourcePicker(item);
+  loadSource(item);
+}
+
 function importSourceFile(item) {
   const input = document.createElement("input");
   input.type = "file";
+  // Android has no MIME type for .js, so any filter hides the file.
   input.accept = "*/*";
   input.style.display = "none";
   document.body.appendChild(input);
@@ -613,24 +696,64 @@ function importSourceFile(item) {
       alert("That file did not register a source plugin.");
       return;
     }
-    let saved = {};
-    try {
-      saved = JSON.parse(
-        localStorage.getItem("app.customSources") || "{}");
-    } catch { saved = {}; }
-    for (const plugin of added) saved[plugin.id] = code;
-    try {
-      localStorage.setItem("app.customSources", JSON.stringify(saved));
-    } catch {
-      alert("Source loaded, but localStorage is full: " +
-        "it will not survive a restart.");
+    const plugin = added[0];
+    plugin.custom = true;
+    const existing = sourcePlugins.slice(0, before)
+      .find((p) => p.id === plugin.id);
+    if (existing) {
+      // Duplicate: let the user replace, keep both, or cancel.
+      sourcePlugins.splice(before);
+      const body = openSheet("Source already exists");
+      const msg = document.createElement("p");
+      msg.textContent = '"' + existing.name + '" (' + existing.id +
+        ") is already installed. What do you want to do?";
+      body.appendChild(msg);
+      const option = (label, fn) => {
+        const btn = document.createElement("button");
+        btn.className = "btn ghost";
+        btn.textContent = label;
+        btn.onclick = fn;
+        body.appendChild(btn);
+      };
+      option("Replace it", () => {
+        const index = sourcePlugins.indexOf(existing);
+        sourcePlugins.splice(index, 1, plugin);
+        finishImport(item, plugin, code);
+      });
+      option("Keep both with a new name", () => {
+        const name = prompt("New name for this copy:",
+          plugin.name + " copy");
+        if (!name) return openSourcePicker(item);
+        plugin.name = name;
+        plugin.id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || plugin.id + "-copy";
+        if (sourcePlugins.some((p) => p.id === plugin.id)) {
+          plugin.id += "-" + Date.now().toString(36);
+        }
+        sourcePlugins.push(plugin);
+        finishImport(item, plugin, code, name);
+      });
+      option("Cancel", () => openSourcePicker(item));
+      return;
     }
-    vlog("custom source imported:", added.map((p) => p.id).join(","));
-    localStorage.setItem("app.source", added[0].id);
-    closeSheet();
-    loadSource(item);
+    finishImport(item, plugin, code);
   };
   input.click();
+}
+
+function finishImport(item, plugin, code, renamedTo) {
+  const saved = customSources();
+  saved[plugin.id] = renamedTo ? { code, name: renamedTo } : code;
+  try {
+    saveCustomSources(saved);
+  } catch {
+    alert("Source loaded, but localStorage is full: " +
+      "it will not survive a restart.");
+  }
+  vlog("custom source imported:", plugin.id);
+  localStorage.setItem("app.source", plugin.id);
+  closeSheet();
+  loadSource(item);
 }
 
 function openSourcePicker(item) {
@@ -640,7 +763,10 @@ function openSourcePicker(item) {
     row.className = "source-row" +
       (activeSource && source.id === activeSource.id ? " selected" : "");
     row.innerHTML = '<div class="grow"><div class="name"></div>' +
-      '<div class="sub"></div></div><div class="check"></div>';
+      '<div class="sub"></div></div><div class="check"></div>' +
+      (source.custom
+        ? '<button class="remove" title="Remove source">🗑</button>'
+        : "");
     row.querySelector(".name").textContent = source.name;
     row.querySelector(".sub").textContent = source.lang || "";
     row.querySelector(".check").textContent =
@@ -650,6 +776,13 @@ function openSourcePicker(item) {
       closeSheet();
       loadSource(item);
     };
+    const remove = row.querySelector(".remove");
+    if (remove) {
+      remove.onclick = (e) => {
+        e.stopPropagation();
+        removeCustomSource(item, source);
+      };
+    }
     body.appendChild(row);
   }
   const add = document.createElement("button");
@@ -869,16 +1002,19 @@ async function playEpisode(item, episode, resume) {
     extras.subs = { $type: "uriArray", value: first.subs };
     extras["subs.enable"] = { $type: "uriArray", value: first.subs };
   }
+  const intent = {
+    action: "android.intent.action.VIEW",
+    data: urls[0],
+    type: first.type || "video/*",
+    package: "xyz.mpv.rex",
+    clipData: urls,
+    flags: ["GRANT_READ_URI_PERMISSION"],
+    extras,
+  };
+  vlog("intent to REX:", intent);
   try {
-    await WebShell.startActivityForResult({
-      action: "android.intent.action.VIEW",
-      data: urls[0],
-      type: first.type || "video/*",
-      package: "xyz.mpv.rex",
-      clipData: urls,
-      flags: ["GRANT_READ_URI_PERMISSION"],
-      extras,
-    });
+    const result = await WebShell.startActivityForResult(intent);
+    vlog("REX result:", result);
     refreshProgress(item);
   } catch (e) {
     alert("Could not open REX Player: " + e.message);

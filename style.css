@@ -263,6 +263,10 @@ body.sheet-open { overflow: hidden; }
   background: var(--surface); cursor: pointer;
 }
 .source-row.selected { border-color: #888; }
+.source-row .remove {
+  border: none; background: none; font-size: 18px;
+  padding: 6px; cursor: pointer;
+}
 .source-row .grow, .match-row .grow { flex: 1; min-width: 0; }
 .source-row .sub, .match-row .sub { color: var(--muted); font-size: 13px; }
 .match-row img {
