@@ -67,6 +67,34 @@ if (verbose) {
   //   await debug.play(url, {headers}) with headers
   //   await debug.playlist([u1, u2])   integrated playlist
   window.debug = {
+    // Drop only plugin cache entries; followed/progress/sources stay.
+    clearCache: () => {
+      let removed = 0;
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith("cache:")) {
+          localStorage.removeItem(key);
+          removed++;
+        }
+      }
+      vlog("debug.clearCache removed", removed, "entries");
+      return removed;
+    },
+    // Everything: app storage (followed, progress, imported
+    // sources included) plus WebView cache/cookies/storage.
+    clearAll: () => {
+      localStorage.clear();
+      sessionStorage.clear();
+      if (window.WebShell?.clearWebViewData) {
+        WebShell.clearWebViewData();
+      }
+      vlog("debug.clearAll done; restart to apply cleanly");
+    },
+    // Page reload, or full activity restart when the shell
+    // supports it (fresh WebView/bridge/server, stays in recents).
+    restart: () => {
+      if (window.WebShell?.restartApp) WebShell.restartApp();
+      else location.reload();
+    },
     sources: () => sourcePlugins.map((p) => p.id),
     source: (id) => sourcePlugins.find((p) => p.id === id),
     // ctx is declared below this block; read it lazily.
