@@ -762,6 +762,9 @@ function renderSourceCard(item, note) {
   cardEl.querySelector('[data-act="wrong"]').onclick = () =>
     openWrongTitle(item);
   cardEl.querySelector('[data-act="refresh"]').onclick = async () => {
+    // Search failed earlier (no match yet): redo the whole load
+    // instead of asking the plugin for episodes of null.
+    if (!sourceMatch) return loadSource(item);
     renderSourceCard(item, "Refreshing episodes…");
     try {
       await loadSourceEpisodes(item, true);
