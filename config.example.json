@@ -1,4 +1,5 @@
 {
   "eruda": false,
-  "verbose": false
+  "verbose": false,
+  "playerPackage": "xyz.mpv.rex"
 }

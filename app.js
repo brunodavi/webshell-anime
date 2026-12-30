@@ -30,6 +30,9 @@ const cache = {
 // app does, kept in memory; copyLogs() in the Eruda console
 // copies it for bug reports.
 const verbose = window.APP_CONFIG?.verbose === true;
+// Player package: config.json may point at a fork/debug build
+// (e.g. "xyz.mpv.rex.debug"); default is the stock REX Player.
+const playerPackage = window.APP_CONFIG?.playerPackage || "xyz.mpv.rex";
 const logBuffer = [];
 function vlog(...args) {
   if (!verbose) return;
@@ -77,7 +80,7 @@ if (verbose) {
         action: "android.intent.action.VIEW",
         data: url,
         type: opts.type || "application/vnd.apple.mpegurl",
-        package: opts.package || "xyz.mpv.rex",
+        package: opts.package || playerPackage,
         extras: { title: opts.title || "debug play" },
       };
       if (opts.headers) {
@@ -143,7 +146,7 @@ if (verbose) {
         action: "android.intent.action.VIEW",
         data: urls[0],
         type: opts.type || "application/vnd.apple.mpegurl",
-        package: opts.package || "xyz.mpv.rex",
+        package: opts.package || playerPackage,
         clipData: urls,
         flags: ["GRANT_READ_URI_PERMISSION"],
         extras: {
@@ -1123,20 +1126,22 @@ function updateWatchBtn(item) {
 }
 
 const streamCache = new Map();
-async function resolveStream(episode) {
+async function resolveStreams(episode) {
   const key = episode.number + ":" + (episode.url || episode.id || "");
   if (streamCache.has(key)) return streamCache.get(key);
-  const stream = await resolveStreamUncached(episode);
-  if (stream) streamCache.set(key, stream);
-  return stream;
+  let streams = [];
+  try {
+    streams = await activeSource.streams(ctx, episode);
+  } catch { /* fall back to the episode's own stream */ }
+  if (!streams.length && episode.stream) {
+    streams = [{ name: "Default", url: episode.stream }];
+  }
+  if (streams.length) streamCache.set(key, streams);
+  return streams;
 }
 
-async function resolveStreamUncached(episode) {
-  try {
-    const streams = await activeSource.streams(ctx, episode);
-    if (streams.length) return streams[0];
-  } catch { /* fall back to the episode's own stream */ }
-  return episode.stream ? { url: episode.stream } : null;
+async function resolveStream(episode) {
+  return (await resolveStreams(episode))[0] || null;
 }
 
 // Serves the episode list through the shell's local server. Each
@@ -1158,12 +1163,33 @@ async function serveEpisodes(list) {
       if (req.headers.range) headers.Range = req.headers.range;
       return { proxy: target.url, headers };
     }
-    const epMatch = req.path.match(/^\/ep\/(\d+)(\.(m3u8|mp4|mkv))?$/);
+    const epMatch = req.path.match(
+      /^\/ep\/(\d+)(?:\/(qualities|q\/(\d+)))?(\.(m3u8|mp4|mkv))?$/);
     if (!epMatch) return { status: 404, body: "not found: " + req.path };
     const ep = byNumber.get(Number(epMatch[1]));
     if (!ep) return { status: 404, body: "unknown episode" };
-    const stream = await resolveStream(ep);
-    if (!stream) return { status: 404, body: "no stream for EP" + ep.number };
+    const streams = await resolveStreams(ep);
+    if (!streams.length) {
+      return { status: 404, body: "no stream for EP" + ep.number };
+    }
+    // Lazy qualities: the player asks <item>/qualities and gets
+    // the plugin's stream list as routes back into this server,
+    // so headers/signatures resolve at play time like the rest.
+    if (epMatch[2] === "qualities") {
+      const list = streams.map((stream, index) => ({
+        label: stream.name || "Server " + (index + 1),
+        height: Number((stream.name || "").match(/(\d{3,4})p/)?.[1]) || 0,
+        url: "/ep/" + ep.number + "/q/" + index,
+      }));
+      return {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(list),
+      };
+    }
+    const stream = epMatch[3] !== undefined
+      ? streams[Number(epMatch[3])] : streams[0];
+    if (!stream) return { status: 404, body: "unknown quality" };
     const headers = stream.headers || {};
     const isHls = (stream.type || "").includes("mpegurl") ||
       !/\.(mp4|mkv|webm)(\?|$)/.test(stream.url);
@@ -1250,7 +1276,7 @@ async function playEpisode(item, episode, resume) {
     data: startUrl,
     type: /\.(mp4|mkv|webm)(\?|$)/.test(firstStream.url)
       ? "video/*" : "application/vnd.apple.mpegurl",
-    package: "xyz.mpv.rex",
+    package: playerPackage,
     clipData: urls,
     flags: ["GRANT_READ_URI_PERMISSION"],
     extras,
