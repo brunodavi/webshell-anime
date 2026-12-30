@@ -11,9 +11,22 @@
     window.WebShell = {
       startActivity: unavailable,
       startActivityForResult: unavailable,
-      toast: function (message) { console.log("[toast]", message); },
+      // Native HTTP request: like fetch, but headers the page fetch
+    // forbids (Referer, Origin, Cookie, User-Agent) are honored.
+    // Resolves with { status, headers, body, url }; body is text.
+    fetch: function (url, options) {
+      options = options || {};
+      return call("fetch", {
+        url: String(url),
+        method: options.method || "GET",
+        headers: options.headers || {},
+        body: options.body == null ? null : String(options.body)
+      });
+    },
+    toast: function (message) { console.log("[toast]", message); },
       reload: function () { location.reload(); },
       serve: unavailable,
+      fetch: unavailable,
       sharedDir: ""
     };
     return;
@@ -45,6 +58,18 @@
     // Cancelling resolves too, with resultCode 0.
     startActivityForResult: function (intent) {
       return call("startActivityForResult", intent);
+    },
+    // Native HTTP request: like fetch, but headers the page fetch
+    // forbids (Referer, Origin, Cookie, User-Agent) are honored.
+    // Resolves with { status, headers, body, url }; body is text.
+    fetch: function (url, options) {
+      options = options || {};
+      return call("fetch", {
+        url: String(url),
+        method: options.method || "GET",
+        headers: options.headers || {},
+        body: options.body == null ? null : String(options.body)
+      });
     },
     toast: function (message) {
       WebShellNative.toast(String(message));

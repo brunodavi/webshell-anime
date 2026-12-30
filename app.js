@@ -171,10 +171,33 @@ const ctx = {
     const started = performance.now();
     vlog("fetch", options.method || "GET", url);
     try {
-      const res = await fetch(url, {
-        ...options,
-        signal: options.signal || AbortSignal.timeout(15000),
-      });
+      // Page fetch silently drops forbidden headers (Referer,
+      // Origin, Cookie, User-Agent); sources that need them go
+      // through the shell's native fetch instead.
+      const forbidden = ["referer", "origin", "cookie",
+        "user-agent", "host"];
+      const needsNative = Object.keys(options.headers || {})
+        .some((key) => forbidden.includes(key.toLowerCase()));
+      let res;
+      if (needsNative && window.WebShell?.fetch) {
+        const native = await WebShell.fetch(url, options);
+        res = {
+          ok: native.status >= 200 && native.status < 300,
+          status: native.status,
+          url: native.url,
+          headers: {
+            get: (name) =>
+              native.headers[name.toLowerCase()] ?? null,
+          },
+          text: async () => native.body,
+          json: async () => JSON.parse(native.body),
+        };
+      } else {
+        res = await fetch(url, {
+          ...options,
+          signal: options.signal || AbortSignal.timeout(15000),
+        });
+      }
       vlog("fetch done", res.status, url,
         Math.round(performance.now() - started) + "ms");
       return res;
@@ -1099,7 +1122,16 @@ function updateWatchBtn(item) {
     : null;
 }
 
+const streamCache = new Map();
 async function resolveStream(episode) {
+  const key = episode.number + ":" + (episode.url || episode.id || "");
+  if (streamCache.has(key)) return streamCache.get(key);
+  const stream = await resolveStreamUncached(episode);
+  if (stream) streamCache.set(key, stream);
+  return stream;
+}
+
+async function resolveStreamUncached(episode) {
   try {
     const streams = await activeSource.streams(ctx, episode);
     if (streams.length) return streams[0];
@@ -1126,7 +1158,7 @@ async function serveEpisodes(list) {
       if (req.headers.range) headers.Range = req.headers.range;
       return { proxy: target.url, headers };
     }
-    const epMatch = req.path.match(/^\/ep\/(\d+)\.(m3u8|mp4|mkv)/);
+    const epMatch = req.path.match(/^\/ep\/(\d+)(\.(m3u8|mp4|mkv))?$/);
     if (!epMatch) return { status: 404, body: "not found: " + req.path };
     const ep = byNumber.get(Number(epMatch[1]));
     if (!ep) return { status: 404, body: "unknown episode" };
@@ -1174,7 +1206,11 @@ async function playEpisode(item, episode, resume) {
   // Whole series in number order: REX shows the position as
   // index/total and starts at the item matching the intent data,
   // so clicking EP2 opens 2/219, not 1/218.
-  const list = [...sourceEpisodes].sort((a, b) => a.number - b.number);
+  const seenNumbers = new Set();
+  const list = [...sourceEpisodes]
+    .sort((a, b) => a.number - b.number)
+    .filter((ep) => !seenNumbers.has(ep.number) &&
+      seenNumbers.add(ep.number));
   const startIndex = list.findIndex((ep) => ep.number === episode.number);
   if (startIndex < 0) return;
   // Fail fast if the clicked episode has no stream at all.
@@ -1187,7 +1223,7 @@ async function playEpisode(item, episode, resume) {
   try {
     const base = await serveEpisodes(list);
     vlog("local server:", base);
-    urls = list.map((ep) => base + "/ep/" + ep.number + ".m3u8");
+    urls = list.map((ep) => base + "/ep/" + ep.number);
   } catch (e) {
     // Old shell without the local server: direct URL, first only.
     vlog("local server unavailable, direct play:", e.message);
@@ -1212,7 +1248,8 @@ async function playEpisode(item, episode, resume) {
   const intent = {
     action: "android.intent.action.VIEW",
     data: startUrl,
-    type: "application/vnd.apple.mpegurl",
+    type: /\.(mp4|mkv|webm)(\?|$)/.test(firstStream.url)
+      ? "video/*" : "application/vnd.apple.mpegurl",
     package: "xyz.mpv.rex",
     clipData: urls,
     flags: ["GRANT_READ_URI_PERMISSION"],
