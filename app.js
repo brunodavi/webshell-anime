@@ -1216,6 +1216,7 @@ async function resolveStream(episode) {
 async function serveEpisodes(list) {
   const byNumber = new Map(list.map((ep) => [ep.number, ep]));
   const segments = new Map(); // "ep/index" -> {url, headers}
+  const manifests = new Map(); // url -> text, quality switches reuse
   const handler = async (req) => {
     vlog("serve:", req.method, req.path);
     const seg = req.path.match(/^\/seg\/(\d+)\/(\d+)\.m4s/);
@@ -1313,9 +1314,31 @@ async function serveEpisodes(list) {
     };
   }
   async function serveManifest(epNumber, url, headers) {
-    const res = await fetch(url, { headers });
-    if (!res.ok) return { status: 502, body: "manifest " + res.status };
-    const text = await res.text();
+    let text = manifests.get(url);
+    if (!text) {
+      // No timeout here meant a hung upstream manifest left the
+      // player loading forever on quality switch; retry once.
+      let lastError = null;
+      for (let attempt = 0; attempt < 2 && !text; attempt++) {
+        try {
+          const res = await fetch(url, {
+            headers,
+            signal: AbortSignal.timeout(10000),
+          });
+          if (!res.ok) {
+            return { status: 502, body: "manifest " + res.status };
+          }
+          text = await res.text();
+        } catch (e) {
+          lastError = e;
+          vlog("serveManifest failed", url, e.message);
+        }
+      }
+      if (!text) {
+        return { status: 502, body: "manifest " + lastError.message };
+      }
+      manifests.set(url, text);
+    }
     const fix = (uri) =>
       register(epNumber, new URL(uri, url).href, headers);
     const body = text.split("\n").map((line) => {
