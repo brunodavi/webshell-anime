@@ -724,7 +724,15 @@ async function loadSource(item) {
   }
 }
 
-async function loadSourceEpisodes(item) {
+async function loadSourceEpisodes(item, force) {
+  if (force) {
+    // Refresh button: drop this source's cached episode lists
+    // so callPlugin goes back to the network.
+    const prefix = "cache:" + activeSource.id + ":episodes:";
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(prefix)) localStorage.removeItem(key);
+    }
+  }
   sourceEpisodes = await callPlugin(activeSource, "episodes",
     sourceMatch, null, sourceSelection);
   // Some sources (Aniyomi-style) list newest first.
@@ -741,6 +749,7 @@ function renderSourceCard(item, note) {
     '<div class="source-name"></div><div class="found"></div>' +
     '<div class="actions">' +
     '<button class="btn ghost" data-act="source">Change source</button>' +
+    '<button class="btn ghost" data-act="refresh">Refresh</button>' +
     '<button class="btn ghost" data-act="wrong">Wrong title?</button>' +
     "</div>";
   cardEl.querySelector(".source-name").textContent =
@@ -752,6 +761,19 @@ function renderSourceCard(item, note) {
     openSourcePicker(item);
   cardEl.querySelector('[data-act="wrong"]').onclick = () =>
     openWrongTitle(item);
+  cardEl.querySelector('[data-act="refresh"]').onclick = async () => {
+    renderSourceCard(item, "Refreshing episodes…");
+    try {
+      await loadSourceEpisodes(item, true);
+    } catch (e) {
+      return renderSourceCard(item, "Source error: " + e.message);
+    }
+    if (current && current.id === item.id) {
+      renderSourceCard(item);
+      renderEpisodes(item);
+      updateWatchBtn(item);
+    }
+  };
   for (const opt of sourceOptions) {
     const row = document.createElement("div");
     row.className = "option-row";
