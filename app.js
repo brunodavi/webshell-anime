@@ -1204,19 +1204,57 @@ async function serveEpisodes(list) {
       if (req.headers.range) proxyHeaders.Range = req.headers.range;
       return { proxy: stream.url, headers: proxyHeaders };
     }
+    // Variant of a master with separate audio renditions: a bare
+    // variant playlist has no audio, so serve a synthetic master
+    // pairing this variant with the master's audio/subtitle
+    // renditions. Plugins opt in via stream.master.
+    if (stream.master && stream.master !== stream.url) {
+      return serveVariantWithRenditions(ep.number, stream, headers);
+    }
     return serveManifest(ep.number, stream.url, headers);
   };
+  function register(epNumber, abs, headers) {
+    const index = segments.size;
+    segments.set(epNumber + "/" + index, { url: abs, headers });
+    return "/seg/" + epNumber + "/" + index + ".m4s";
+  }
+  async function serveVariantWithRenditions(epNumber, stream, headers) {
+    const res = await fetch(stream.master, { headers });
+    if (!res.ok) return serveManifest(epNumber, stream.url, headers);
+    const lines = (await res.text()).split("\n");
+    const out = ["#EXTM3U", "#EXT-X-VERSION:6"];
+    let streamInf = null;
+    for (let i = 0; i < lines.length; i++) {
+      const t = lines[i].trim();
+      if (t.startsWith("#EXT-X-MEDIA:")) {
+        out.push(t.replace(/URI="([^"]+)"/,
+          (_, uri) => 'URI="' + register(epNumber,
+            new URL(uri, stream.master).href, headers) + '"'));
+      } else if (t.startsWith("#EXT-X-STREAM-INF:")) {
+        streamInf = t;
+      } else if (t && !t.startsWith("#") && streamInf) {
+        if (new URL(t, stream.master).href === stream.url) {
+          out.push(streamInf);
+          out.push(register(epNumber, stream.url, headers));
+        }
+        streamInf = null;
+      }
+    }
+    if (out.length < 4) {
+      return serveManifest(epNumber, stream.url, headers);
+    }
+    return {
+      status: 200,
+      headers: { "Content-Type": "application/vnd.apple.mpegurl" },
+      body: out.join("\n") + "\n",
+    };
+  }
   async function serveManifest(epNumber, url, headers) {
     const res = await fetch(url, { headers });
     if (!res.ok) return { status: 502, body: "manifest " + res.status };
     const text = await res.text();
-    const fix = (uri) => {
-      const abs = new URL(uri, url).href;
-      const index = segments.size;
-      const name = "/seg/" + epNumber + "/" + index + ".m4s";
-      segments.set(epNumber + "/" + index, { url: abs, headers });
-      return name;
-    };
+    const fix = (uri) =>
+      register(epNumber, new URL(uri, url).href, headers);
     const body = text.split("\n").map((line) => {
       const t = line.trim();
       if (!t) return line;
