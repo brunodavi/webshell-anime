@@ -1176,18 +1176,31 @@ function updateWatchBtn(item) {
 }
 
 const streamCache = new Map();
+const streamPending = new Map();
 async function resolveStreams(episode) {
   const key = episode.number + ":" + (episode.url || episode.id || "");
   if (streamCache.has(key)) return streamCache.get(key);
-  let streams = [];
+  // /ep/<n> and /ep/<n>/qualities arrive together when advancing
+  // in the player; share one in-flight resolution instead of
+  // fetching the source page twice (slow sources time out).
+  if (streamPending.has(key)) return streamPending.get(key);
+  const pending = (async () => {
+    let streams = [];
+    try {
+      streams = await activeSource.streams(ctx, episode);
+    } catch { /* fall back to the episode's own stream */ }
+    if (!streams.length && episode.stream) {
+      streams = [{ name: "Default", url: episode.stream }];
+    }
+    if (streams.length) streamCache.set(key, streams);
+    return streams;
+  })();
+  streamPending.set(key, pending);
   try {
-    streams = await activeSource.streams(ctx, episode);
-  } catch { /* fall back to the episode's own stream */ }
-  if (!streams.length && episode.stream) {
-    streams = [{ name: "Default", url: episode.stream }];
+    return await pending;
+  } finally {
+    streamPending.delete(key);
   }
-  if (streams.length) streamCache.set(key, streams);
-  return streams;
 }
 
 async function resolveStream(episode) {
