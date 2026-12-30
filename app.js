@@ -1159,6 +1159,12 @@ async function serveEpisodes(list) {
     if (seg) {
       const target = segments.get(seg[1] + "/" + seg[2]);
       if (!target) return { status: 404, body: "unknown segment" };
+      // Nested playlist (master -> variant/audio): rewrite it
+      // too, or its segment/key URIs escape to this server raw.
+      if (/\.m3u8(\?|$)/.test(target.url)) {
+        return serveManifest(Number(seg[1]), target.url,
+          target.headers);
+      }
       const headers = { ...target.headers };
       if (req.headers.range) headers.Range = req.headers.range;
       return { proxy: target.url, headers };
@@ -1198,16 +1204,17 @@ async function serveEpisodes(list) {
       if (req.headers.range) proxyHeaders.Range = req.headers.range;
       return { proxy: stream.url, headers: proxyHeaders };
     }
-    const res = await fetch(stream.url, { headers });
+    return serveManifest(ep.number, stream.url, headers);
+  };
+  async function serveManifest(epNumber, url, headers) {
+    const res = await fetch(url, { headers });
     if (!res.ok) return { status: 502, body: "manifest " + res.status };
     const text = await res.text();
-    const base = stream.url.slice(0, stream.url.lastIndexOf("/") + 1);
-    let index = 0;
     const fix = (uri) => {
-      const abs = uri.startsWith("http") ? uri : base + uri;
-      const name = "/seg/" + ep.number + "/" + index + ".m4s";
-      segments.set(ep.number + "/" + index, { url: abs, headers });
-      index++;
+      const abs = new URL(uri, url).href;
+      const index = segments.size;
+      const name = "/seg/" + epNumber + "/" + index + ".m4s";
+      segments.set(epNumber + "/" + index, { url: abs, headers });
       return name;
     };
     const body = text.split("\n").map((line) => {
@@ -1224,7 +1231,7 @@ async function serveEpisodes(list) {
       headers: { "Content-Type": "application/vnd.apple.mpegurl" },
       body,
     };
-  };
+  }
   return WebShell.serve(handler);
 }
 
