@@ -1345,7 +1345,12 @@ function updateWatchBtn(item) {
 const streamCache = new Map();
 const streamPending = new Map();
 async function resolveStreams(episode) {
-  const key = episode.number + ":" + (episode.url || episode.id || "");
+  // Key must identify the episode across anime/sources: some
+  // plugins only set episodeId, and number alone collides
+  // (EP1 of one anime served EP1 of the previous one).
+  const key = (activeSource ? activeSource.id : "") + ":" +
+    episode.number + ":" +
+    (episode.episodeId || episode.url || episode.id || "");
   if (streamCache.has(key)) return streamCache.get(key);
   // /ep/<n> and /ep/<n>/qualities arrive together when advancing
   // in the player; share one in-flight resolution instead of
