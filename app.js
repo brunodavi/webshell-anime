@@ -1286,7 +1286,7 @@ async function serveEpisodes(list) {
     return "/seg/" + epNumber + "/" + index + ".m4s";
   }
   async function serveVariantWithRenditions(epNumber, stream, headers) {
-    const res = await fetch(stream.master, { headers });
+    const res = await ctx.fetch(stream.master, { headers });
     if (!res.ok) return serveManifest(epNumber, stream.url, headers);
     const lines = (await res.text()).split("\n");
     const out = ["#EXTM3U", "#EXT-X-VERSION:6"];
@@ -1317,6 +1317,7 @@ async function serveEpisodes(list) {
     };
   }
   async function serveManifest(epNumber, url, headers) {
+    vlog("serveManifest", epNumber, url);
     let text = manifests.get(url);
     if (!text) {
       // No timeout here meant a hung upstream manifest left the
@@ -1324,14 +1325,16 @@ async function serveEpisodes(list) {
       let lastError = null;
       for (let attempt = 0; attempt < 2 && !text; attempt++) {
         try {
-          const res = await fetch(url, {
-            headers,
-            signal: AbortSignal.timeout(10000),
-          });
+          // ctx.fetch routes forbidden headers (Origin/Referer)
+          // through the shell's native fetch; page fetch would
+          // drop them and some manifest hosts reject the request.
+          const res = await ctx.fetch(url, { headers });
+          vlog("serveManifest status", res.status);
           if (!res.ok) {
             return { status: 502, body: "manifest " + res.status };
           }
           text = await res.text();
+          vlog("serveManifest bytes", text.length);
         } catch (e) {
           lastError = e;
           vlog("serveManifest failed", url, e.message);
