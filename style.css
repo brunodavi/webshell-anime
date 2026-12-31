@@ -352,3 +352,19 @@ section h2 .chev { color: var(--muted); font-weight: normal; }
   color: var(--text); border: 1px solid var(--muted);
   border-radius: 999px; padding: 8px 14px; font-size: 14px; }
 .source-card .option-select option { background: #111; }
+
+.following-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 16px 12px 0;
+}
+.following-sort {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+}
+.following-tools .btn { padding: 8px 12px; font-size: 14px; }

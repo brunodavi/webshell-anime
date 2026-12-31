@@ -28,7 +28,12 @@ const plugin = {
       cover: m.coverImage && m.coverImage.large,
       banner: m.bannerImage,
       score: m.averageScore,
+      popularity: m.popularity || 0,
       year: m.seasonYear,
+      startDate: m.startDate && m.startDate.year
+        ? m.startDate.year * 10000 + (m.startDate.month || 1) * 100 +
+          (m.startDate.day || 1)
+        : (m.seasonYear ? m.seasonYear * 10000 + 101 : 0),
       episodes: m.episodes,
       status: m.status,
       genres: m.genres || [],
@@ -43,7 +48,8 @@ const plugin = {
           media(type: ANIME, sort: $sort, search: $search, isAdult: false) {
             id title { romaji english native }
             coverImage { large }
-            averageScore seasonYear
+            averageScore seasonYear popularity
+            startDate { year month day }
           }
         }
       }`, { sort, search: search || undefined, page });
@@ -70,7 +76,8 @@ const plugin = {
                 averageScore_greater: 0, isAdult: false) {
             id title { romaji english native }
             coverImage { large }
-            averageScore seasonYear
+            averageScore seasonYear popularity
+            startDate { year month day }
           }
         }
       }`, { page, today });
@@ -119,7 +126,7 @@ const plugin = {
         Media(id: $id, type: ANIME) {
           id title { romaji english native }
           coverImage { large } bannerImage
-          averageScore seasonYear episodes status genres description
+          averageScore seasonYear popularity startDate { year month day } episodes status genres description
           duration format season
           nextAiringEpisode { episode airingAt }
           streamingEpisodes { title thumbnail url site }

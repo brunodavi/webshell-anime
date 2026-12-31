@@ -365,12 +365,17 @@ function navigate(state, push = true) {
 function renderView() {
   vlog("renderView", view);
   const input = $("search");
-  input.value = view.name === "search" ? view.query : "";
+  input.value = view.name === "search" ? view.query
+    : (view.name === "list" && view.kind === "following"
+      ? followingFilter : "");
+  input.placeholder = view.name === "list" && view.kind === "following"
+    ? "Search following…" : "Search anime…";
   $("clearSearch").style.display = input.value ? "flex" : "none";
   if (view.name === "detail") return openDetail(view.id);
   $("detail").style.display = "none";
   $("home").style.display = "block";
   if (view.name === "search") runSearch(view.query);
+  else if (view.name === "list" && view.kind === "following") loadFollowing();
   else if (view.name === "list") loadList();
   else loadHome();
 }
@@ -386,7 +391,7 @@ async function loadHome() {
     const render = (trending, popular, recent) => {
       home.innerHTML = "";
       const mine = followed();
-      if (mine.length) home.appendChild(section("Following", mine));
+      if (mine.length) home.appendChild(section("Following", mine, null, "following"));
       home.appendChild(section("Recent", recent, null, "recent"));
       home.appendChild(section("Popular", popular, null, "popular"));
       home.appendChild(section("Trending", trending, null, "trending"));
@@ -461,6 +466,155 @@ const listMemory = {};
 
 function setListFooter(state, text) {
   state.footer.textContent = text;
+}
+
+
+// Following screen: local grid (same as search/releases), local
+// search filter, sort select and JSON backup export/import.
+const FOLLOW_SORTS = {
+  addedDesc: ["Recently added", (a, b) => (b.addedAt || 0) - (a.addedAt || 0)],
+  addedAsc: ["Oldest added", (a, b) => (a.addedAt || 0) - (b.addedAt || 0)],
+  releaseDesc: ["Release date (newest)",
+    (a, b) => (b.startDate || b.year * 10000 || 0) -
+      (a.startDate || a.year * 10000 || 0)],
+  releaseAsc: ["Release date (oldest)",
+    (a, b) => (a.startDate || a.year * 10000 || 0) -
+      (b.startDate || b.year * 10000 || 0)],
+  name: ["Name", (a, b) => a.title.localeCompare(b.title)],
+  score: ["Score", (a, b) => (b.score || 0) - (a.score || 0)],
+};
+let followingFilter = "";
+
+function loadFollowing() {
+  const home = $("home");
+  home.innerHTML = "";
+  const sec = document.createElement("section");
+  const heading = document.createElement("h2");
+  heading.textContent = "Following";
+  const tools = document.createElement("div");
+  tools.className = "following-tools";
+  const sort = document.createElement("select");
+  sort.className = "following-sort";
+  for (const [value, [label]] of Object.entries(FOLLOW_SORTS)) {
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = label;
+    sort.appendChild(opt);
+  }
+  sort.value = localStorage.getItem("app.followedSort") || "addedDesc";
+  sort.onchange = () => {
+    localStorage.setItem("app.followedSort", sort.value);
+    renderFollowingGrid();
+  };
+  const exportBtn = document.createElement("button");
+  exportBtn.className = "btn ghost";
+  exportBtn.textContent = "Export backup";
+  exportBtn.onclick = exportFollowed;
+  const importBtn = document.createElement("button");
+  importBtn.className = "btn ghost";
+  importBtn.textContent = "Import backup";
+  const file = document.createElement("input");
+  file.type = "file";
+  file.accept = ".json,application/json";
+  file.style.display = "none";
+  file.onchange = () => importFollowed(file.files[0]);
+  importBtn.onclick = () => file.click();
+  tools.append(sort, exportBtn, importBtn, file);
+  const grid = document.createElement("div");
+  grid.className = "grid";
+  grid.id = "followingGrid";
+  sec.append(heading, tools, grid);
+  home.appendChild(sec);
+  renderFollowingGrid();
+  backfillFollowed();
+  window.scrollTo(0, scrolls[viewKey(view)] || 0);
+}
+
+// Old followed items predate addedAt/popularity/startDate, so
+// those sorts tie at 0. Fetch details once and fill them in;
+// addedAt falls back to list position (newest first).
+async function backfillFollowed() {
+  const list = followed();
+  const missing = list.filter((i) =>
+    i.popularity == null || i.startDate == null);
+  list.forEach((item, index) => {
+    if (item.addedAt == null) item.addedAt = Date.now() - index * 1000;
+  });
+  if (!missing.length) { saveFollowed(list); renderFollowingGrid(); return; }
+  for (const item of missing) {
+    try {
+      const fresh = await callPlugin(activePlugin, "details", item.id);
+      item.popularity = fresh.popularity || 0;
+      item.startDate = fresh.startDate || item.startDate || 0;
+      if (item.score == null) item.score = fresh.score;
+      if (item.year == null) item.year = fresh.year;
+    } catch { /* keep zeros; retry next visit */ }
+  }
+  saveFollowed(list);
+  if (view.name === "list" && view.kind === "following") {
+    renderFollowingGrid();
+  }
+}
+
+function renderFollowingGrid() {
+  const grid = $("followingGrid");
+  if (!grid) return;
+  const sortKey = localStorage.getItem("app.followedSort") || "addedDesc";
+  const cmp = (FOLLOW_SORTS[sortKey] || FOLLOW_SORTS.addedDesc)[1];
+  const q = followingFilter.trim().toLowerCase();
+  const items = followed()
+    .filter((i) => !q || i.title.toLowerCase().includes(q))
+    .sort(cmp);
+  grid.innerHTML = "";
+  if (!items.length) {
+    grid.innerHTML = '<div class="msg">Nothing here.</div>';
+    return;
+  }
+  for (const item of items) grid.appendChild(card(item));
+}
+
+async function exportFollowed() {
+  const text = JSON.stringify(
+    { app: "webshell-anime", kind: "followed", version: 1,
+      exportedAt: new Date().toISOString(),
+      // Minimal fields only: full followed items carry episode
+      // lists and make the backup too big to copy/paste.
+      items: followed().map((i) => ({
+        id: i.id, title: i.title, cover: i.cover, year: i.year,
+        score: i.score, popularity: i.popularity,
+        startDate: i.startDate, addedAt: i.addedAt,
+      })) },
+    null, 2);
+  // No blob download: navigating the WebView to a blob: URL
+  // blacks out the page. Clipboard, with a prompt fallback.
+  try {
+    await navigator.clipboard.writeText(text);
+    alert("Backup copied to clipboard (" +
+      followed().length + " anime). Paste it into a file to keep it.");
+  } catch {
+    prompt("Copy the backup JSON:", text);
+  }
+}
+
+async function importFollowed(file) {
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const items = Array.isArray(data) ? data : data.items;
+    if (!Array.isArray(items)) throw new Error("no items in backup");
+    const byId = new Map(followed().map((i) => [i.id, i]));
+    let added = 0;
+    for (const item of items) {
+      if (!item || item.id == null || byId.has(item.id)) continue;
+      byId.set(item.id, item);
+      added++;
+    }
+    saveFollowed([...byId.values()]);
+    vlog("following backup imported:", added, "new of", items.length);
+    renderFollowingGrid();
+  } catch (e) {
+    alert("Import failed: " + e.message);
+  }
 }
 
 async function loadList() {
@@ -579,12 +733,22 @@ function bindSearch() {
   const input = $("search");
   const clear = $("clearSearch");
   clear.onclick = () => {
-    if (view.name === "search") history.back();
+    if (view.name === "list" && view.kind === "following") {
+      input.value = "";
+      followingFilter = "";
+      clear.style.display = "none";
+      renderFollowingGrid();
+    } else if (view.name === "search") history.back();
     else { input.value = ""; clear.style.display = "none"; }
     input.focus();
   };
   input.addEventListener("input", () => {
     clear.style.display = input.value ? "flex" : "none";
+    if (view.name === "list" && view.kind === "following") {
+      followingFilter = input.value;
+      renderFollowingGrid();
+      return;
+    }
     clearTimeout(searchTimer);
     const q = input.value.trim();
     searchTimer = setTimeout(() => {
@@ -1539,7 +1703,7 @@ async function start() {
     let list = followed();
     list = list.some((i) => i.id === current.id)
       ? list.filter((i) => i.id !== current.id)
-      : [current, ...list];
+      : [{ ...current, addedAt: Date.now() }, ...list];
     saveFollowed(list);
     updateFollowBtn();
   };
